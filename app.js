@@ -6,7 +6,7 @@
     key: "kairen.apiKey", model: "kairen.model", notes: "kairen.notes", temp: "kairen.temp", hist: "kairen.histLimit",
     provider: "kairen.provider", url: "kairen.url", vision: "kairen.visionModel", imgModel: "kairen.imageModel",
     memory: "kairen.memory", looks: "kairen.looks",
-    voice: "kairen.voice", autoVoice: "kairen.autoVoice", rate: "kairen.rate", micSend: "kairen.micSend",
+    voice: "kairen.voice", autoVoice: "kairen.autoVoice", rate: "kairen.rate", pitch: "kairen.pitch", micSend: "kairen.micSend",
     volume: "kairen.volume", soundOn: "kairen.soundOn",
     stories: "kairen.stories", current: "kairen.currentStory", world: "kairen.world",
     spend: "kairen.spend", balance: "kairen.balance", dayLimit: "kairen.dayLimit",
@@ -40,7 +40,7 @@
   function jset(k, v) { return lsSet(k, JSON.stringify(v)); }
 
   function getSettings() {
-    var rate = parseFloat(lsGet(LS.rate, "1")), vol = parseFloat(lsGet(LS.volume, "0.5")), lim = parseFloat(lsGet(LS.dayLimit, "0"));
+    var pitch = parseFloat(lsGet(LS.pitch, "0.7")), rate = parseFloat(lsGet(LS.rate, "1")), vol = parseFloat(lsGet(LS.volume, "0.5")), lim = parseFloat(lsGet(LS.dayLimit, "0"));
     return {
       provider: lsGet(LS.provider, "proxyapi"),
       url: lsGet(LS.url, ""),
@@ -56,6 +56,7 @@
       autoVoice: lsGet(LS.autoVoice, "0") === "1",
       micSend: lsGet(LS.micSend, "0") === "1",
       rate: isNaN(rate) ? 1 : rate,
+      pitch: isNaN(pitch) ? 0.7 : pitch,
       volume: isNaN(vol) ? 0.5 : vol,
       dayLimit: isNaN(lim) ? 0 : lim,
       autoBackup: lsGet(LS.autoBackup, (syncOn() || /iPhone|iPad|Android/i.test(navigator.userAgent)) ? "0" : "1") === "1"
@@ -108,7 +109,7 @@
   /* ================= синхронизация через закрытый GitHub-репозиторий ================= */
   // Всё общее (истории, летопись, книга мира, характер, настройки разговора) лежит в state.json,
   // фото и рисунки — в media/<id>.jpg. Ключ ProxyAPI, токен и настройки голоса остаются на устройстве.
-  var LOCAL_ONLY = ["kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.micSend", "kairen.volume", "kairen.soundOn",
+  var LOCAL_ONLY = ["kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.pitch", "kairen.micSend", "kairen.volume", "kairen.soundOn",
     "kairen.autoBackup", "kairen.lastBackup", "kairen.balance", "kairen.balanceOk", "kairen.deviceId", "kairen.spend"];
   var sync = { applying: false, timer: null, pushing: false, pulling: false, again: false, lastPull: 0, status: "", poll: null };
   function syncable(k) { return k && k.indexOf("kairen.") === 0 && k.indexOf("kairen.sync.") !== 0 && LOCAL_ONLY.indexOf(k) < 0; }
@@ -833,12 +834,17 @@
     var all = synth.getVoices(), ru = all.filter(function (v) { return /^ru/i.test(v.lang); });
     return ru.length ? ru : all;
   }
+  // мужские и женские русские голоса Windows, Edge, macOS и iPhone
+  var MALE = /Dmitry|Pavel|Yuri|Maxim|Ivan|Дмитрий|Павел|Юрий|Максим|Иван|\bmale\b/i;
+  var FEMALE = /Svetlana|Dariya|Daria|Milena|Irina|Katya|Ekaterina|Alena|Elena|Светлана|Дарья|Милена|Ирина|Катя|Екатерина|Алёна|Елена|female/i;
+  function isMale(v) { return MALE.test(v.name) && !FEMALE.test(v.name); }
   function pickVoice(name) {
     var vs = ruVoices();
     if (!vs.length) return null;
     return vs.filter(function (v) { return v.name === name; })[0] ||
-      vs.filter(function (v) { return /Dmitry|Дмитрий/i.test(v.name); })[0] ||
-      vs.filter(function (v) { return /Natural|Online/i.test(v.name); })[0] || vs[0];
+      vs.filter(function (v) { return isMale(v) && /Natural|Online|Enhanced|Premium|улучш/i.test(v.name); })[0] ||
+      vs.filter(isMale)[0] ||
+      vs.filter(function (v) { return !FEMALE.test(v.name); })[0] || vs[0];
   }
   function speechChunks(text) {
     var clean = String(text || "").replace(/\*[^*]*\*/g, " ").replace(/[*_#`~>]/g, "").replace(/\s+/g, " ").trim();
@@ -853,13 +859,13 @@
     if (!synth) return;
     stopSpeak();
     var s = getSettings(), v = pickVoice(opts && opts.voice != null ? opts.voice : s.voice), chunks = speechChunks(text);
-    var rate = opts && opts.rate ? opts.rate : s.rate;
+    var rate = opts && opts.rate ? opts.rate : s.rate, pitch = opts && opts.pitch ? opts.pitch : s.pitch;
     if (!chunks.length) return;
     if (btn) { speakingBtn = btn; btn.classList.add("on"); }
     chunks.forEach(function (c, i) {
       var u = new SpeechSynthesisUtterance(c);
       u.lang = (v && v.lang) || "ru-RU"; if (v) u.voice = v;
-      u.rate = rate; u.pitch = 0.9;
+      u.rate = rate; u.pitch = pitch;
       if (i === chunks.length - 1) u.onend = u.onerror = function () { if (btn && speakingBtn === btn) { btn.classList.remove("on"); speakingBtn = null; } };
       synth.speak(u);
     });
@@ -1227,6 +1233,7 @@
   /* ================= настройки ================= */
   var setEl = $("settings"), fKey = $("f-key"), fModel = $("f-model"), fSel = $("f-model-select"), fNotes = $("f-notes"), fTemp = $("f-temp"), fHist = $("f-hist"), formMsg = $("form-msg");
   var fProv = $("f-provider"), fUrl = $("f-url"), fMem = $("f-memory"), fPlot = $("f-plot"), fVoice = $("f-voice"), fAuto = $("f-autovoice"), fRate = $("f-rate");
+  var fPitch = $("f-pitch");
   var fName = $("f-username"), fPersona = $("f-persona"), fGhTok = $("f-ghtoken"), fGhRepo = $("f-ghrepo");
   var fVision = $("f-vision"), fImg = $("f-imgmodel"), fLooks = $("f-looks"), fMicSend = $("f-micsend"), fVol = $("f-volume"), fLimit = $("f-daylimit"), fAutoB = $("f-autobackup");
   K.models.forEach(function (m) { var o = document.createElement("option"); o.value = m.id; o.textContent = m.label; fSel.appendChild(o); });
@@ -1266,16 +1273,19 @@
     var vs = ruVoices();
     if (!synth || !vs.length) { var o = document.createElement("option"); o.value = ""; o.textContent = synth ? "Голоса ещё загружаются…" : "Этот браузер не умеет читать вслух"; fVoice.appendChild(o); return; }
     var chosen = pickVoice(selected);
+    vs = vs.slice().sort(function (a, b) { return (isMale(b) ? 1 : 0) - (isMale(a) ? 1 : 0); });
+    var anyMale = vs.some(isMale);
+    $("voice-male-hint").hidden = anyMale;
     vs.forEach(function (v) {
       var o = document.createElement("option"); o.value = v.name;
-      o.textContent = v.name.replace(/^Microsoft\s+/, "").replace(/\s*-\s*Russian.*$/, "");
+      o.textContent = v.name.replace(/^Microsoft\s+/, "").replace(/\s*-\s*Russian.*$/, "") + (isMale(v) ? " — мужской" : FEMALE.test(v.name) ? " — женский" : "");
       if (chosen && v.name === chosen.name) o.selected = true;
       fVoice.appendChild(o);
     });
   }
   if (synth && synth.addEventListener) synth.addEventListener("voiceschanged", function () { if (!setEl.hidden) fillVoices(fVoice.value || getSettings().voice); });
   $("btn-testvoice").addEventListener("click", function () {
-    speakText("*усмехается* Ну что, так лучше слышно? Садись ближе к огню" + (lsGet("kairen.userName", K.userName || "") ? ", " + userName() : "") + ".", null, { voice: fVoice.value, rate: parseFloat(String(fRate.value).replace(",", ".")) || 1 });
+    speakText("*усмехается* Ну что, так лучше слышно? Садись ближе к огню" + (lsGet("kairen.userName", K.userName || "") ? ", " + userName() : "") + ".", null, { voice: fVoice.value, rate: parseFloat(String(fRate.value).replace(",", ".")) || 1, pitch: parseFloat(fPitch.value) || 0.7 });
   });
 
   function openSettings(first) {
@@ -1283,7 +1293,7 @@
     fProv.value = s.provider; if (!fProv.value) fProv.value = "proxyapi"; fUrl.value = s.url;
     fKey.value = s.key; fModel.value = s.model; fVision.value = s.vision; fImg.value = s.imgModel;
     fNotes.value = s.notes; fLooks.value = s.looks; fTemp.value = isNaN(s.temp) ? 0.9 : s.temp; fHist.value = s.hist;
-    fMem.value = getMemory(); fPlot.value = getPlot(); fAuto.checked = s.autoVoice; fRate.value = s.rate; fMicSend.checked = s.micSend;
+    fMem.value = getMemory(); fPlot.value = getPlot(); fAuto.checked = s.autoVoice; fRate.value = s.rate; fPitch.value = s.pitch; fMicSend.checked = s.micSend;
     fVol.value = s.volume; fLimit.value = s.dayLimit || 0; fAutoB.checked = s.autoBackup;
     fName.value = lsGet(LS.userName, "") || K.userName || ""; fPersona.value = getPersona();
     fGhTok.value = lsGet(LS.syncToken, ""); fGhRepo.value = lsGet(LS.syncRepo, "") || "kairen-data";
@@ -1308,7 +1318,7 @@
     if (fPersona.value.trim() && fPersona.value !== getPersona()) lsSet(LS.persona, fPersona.value);
     lsSet(LS.temp, String(num(fTemp.value, 0.9, 0, 1.5))); lsSet(LS.hist, String(Math.round(num(fHist.value, 40, 4, 200))));
     lsSet(LS.memory, fMem.value); lsSet(storyKey("plot"), fPlot.value);
-    lsSet(LS.voice, fVoice.value); lsSet(LS.autoVoice, fAuto.checked ? "1" : "0"); lsSet(LS.rate, String(num(fRate.value, 1, 0.5, 2)));
+    lsSet(LS.voice, fVoice.value); lsSet(LS.autoVoice, fAuto.checked ? "1" : "0"); lsSet(LS.rate, String(num(fRate.value, 1, 0.5, 2))); lsSet(LS.pitch, String(num(fPitch.value, 0.7, 0.1, 1.5)));
     lsSet(LS.micSend, fMicSend.checked ? "1" : "0"); lsSet(LS.volume, fVol.value);
     lsSet(LS.dayLimit, String(num(fLimit.value, 0, 0, 100000))); lsSet(LS.autoBackup, fAutoB.checked ? "1" : "0");
     if (keyChanged) { lsDel(LS.balance); lsDel("kairen.balanceOk"); }
