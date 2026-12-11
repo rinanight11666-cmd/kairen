@@ -1,21 +1,49 @@
-/* Чат с Кайреном. Без сборки и сервера: браузер -> ProxyAPI / OpenRouter / любой OpenAI-совместимый сервис напрямую. */
+/* Чат с персонажами (Кайрен, Ансгар и другие из characters.js). Без сборки и сервера: браузер -> ProxyAPI / OpenRouter / любой OpenAI-совместимый сервис напрямую. */
 (function () {
   "use strict";
-  var K = window.KAIREN;
+  var BASE = window.KAIREN;
+  var CHARS = (window.KAIREN_CHARS && window.KAIREN_CHARS.length) ? window.KAIREN_CHARS : [{ id: "kairen" }];
+  var CHAR_KEY = "kairen.char";   // какой персонаж открыт на этом устройстве (между устройствами не синхронизируется)
+  function findChar(id) { for (var i = 0; i < CHARS.length; i++) if (CHARS[i].id === id) return CHARS[i]; return null; }
+  // Кайрен живёт на прежних ключах «kairen.*», остальные персонажи на «kairen.c.<id>.*»
+  function charPrefix(id) { return id === "kairen" ? "kairen." : "kairen.c." + id + "."; }
+  var CH = (function () {
+    var want = "";
+    try { var q = new URLSearchParams(location.search).get("c"); if (q && findChar(q)) localStorage.setItem(CHAR_KEY, q); } catch (e) {}
+    try { want = localStorage.getItem(CHAR_KEY) || ""; } catch (e) {}
+    return findChar(want) || findChar("kairen") || CHARS[0];
+  })();
+  var CP = charPrefix(CH.id);
+  var K = (function () {
+    var o = {}, k;
+    for (k in BASE) o[k] = BASE[k];
+    for (k in CH) if (k !== "id" && CH[k] !== undefined) o[k] = CH[k];
+    o.charId = CH.id;
+    o.short = o.short || String(o.name || "").split(" ")[0];
+    o.forms = o.forms || { nom: o.short, gen: o.short, dat: o.short, ins: o.short, prep: o.short };
+    o.nameGen = o.nameGen || o.forms.gen;
+    o.status = o.status || "на связи";
+    o.portrait = o.portrait || "portrait_256.png";
+    o.placeholder = o.placeholder || ("Напиши " + o.forms.dat + "…");
+    o.testVoice = o.testVoice || "*усмехается* Ну что, так лучше слышно?";
+    o.artStyle = o.artStyle || "dark fantasy digital painting, painterly, cinematic candlelight, deep blue and violet palette, highly detailed";
+    return o;
+  })();
   var LS = {
-    key: "kairen.apiKey", model: "kairen.model", notes: "kairen.notes", temp: "kairen.temp", hist: "kairen.histLimit",
+    key: "kairen.apiKey", model: "kairen.model", notes: CP + "notes", temp: "kairen.temp", hist: "kairen.histLimit",
     provider: "kairen.provider", url: "kairen.url", vision: "kairen.visionModel", imgModel: "kairen.imageModel",
-    memory: "kairen.memory", looks: "kairen.looks",
+    memory: CP + "memory", looks: CP + "looks",
     voice: "kairen.voice", autoVoice: "kairen.autoVoice", rate: "kairen.rate", pitch: "kairen.pitch", micSend: "kairen.micSend",
     volume: "kairen.volume", soundOn: "kairen.soundOn",
-    stories: "kairen.stories", current: "kairen.currentStory", world: "kairen.world",
+    heroes: "kairen.heroes", heroActive: "kairen.hero.active",
+    stories: CP + "stories", current: CP + "currentStory", world: CP + "world", personaVer: CP + "personaVer",
     spend: "kairen.spend", balance: "kairen.balance", dayLimit: "kairen.dayLimit",
     autoBackup: "kairen.autoBackup", lastBackup: "kairen.lastBackup",
     // старые ключи (до историй)
-    persona: "kairen.persona", userName: "kairen.userName",
+    persona: CP + "persona", userName: CP + "userName",
     syncToken: "kairen.sync.token", syncRepo: "kairen.sync.repo", syncOwner: "kairen.sync.owner",
     // старые ключи (до историй)
-    oldHistory: "kairen.history", oldMemIdx: "kairen.memIdx"
+    oldHistory: CP + "history", oldMemIdx: CP + "memIdx"
   };
   var URLS = {
     openrouter: "https://openrouter.ai/api/v1/chat/completions",
@@ -110,7 +138,7 @@
   // Всё общее (истории, летопись, книга мира, характер, настройки разговора) лежит в state.json,
   // фото и рисунки — в media/<id>.jpg. Ключ ProxyAPI, токен и настройки голоса остаются на устройстве.
   var LOCAL_ONLY = ["kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.pitch", "kairen.micSend", "kairen.volume", "kairen.soundOn",
-    "kairen.autoBackup", "kairen.lastBackup", "kairen.balance", "kairen.balanceOk", "kairen.deviceId", "kairen.spend"];
+    "kairen.autoBackup", "kairen.lastBackup", "kairen.balance", "kairen.balanceOk", "kairen.deviceId", "kairen.spend", "kairen.char"];
   var sync = { applying: false, timer: null, pushing: false, pulling: false, again: false, lastPull: 0, status: "", poll: null };
   function syncable(k) { return k && k.indexOf("kairen.") === 0 && k.indexOf("kairen.sync.") !== 0 && LOCAL_ONLY.indexOf(k) < 0; }
   function deviceId() {
@@ -188,13 +216,14 @@
     return JSON.stringify(Object.keys(map).map(function (k) { return map[k]; }).sort(function (x, y) { return (x.ts || 0) - (y.ts || 0); }));
   }
   // применить удалённое состояние; локальные несинхронизированные изменения имеют приоритет
-  function mergeStories(localStr, remoteStr, first) {
+  function mergeStories(localStr, remoteStr, first, storiesKey) {
+    var hp = String(storiesKey || "kairen.stories").replace(/stories$/, "") + "history.";
     var a = [], b = [];
     try { a = JSON.parse(localStr) || []; } catch (e) {}
     try { b = JSON.parse(remoteStr) || []; } catch (e) {}
     var ids = {}; b.forEach(function (x) { ids[x.id] = 1; });
     // локальные истории, которых нет в общей копии, добавляем (кроме пустой «Первой истории» нового устройства)
-    a.forEach(function (x) { if (!ids[x.id] && (!first || jget("kairen.history." + x.id, []).length > 1)) b.push(x); });
+    a.forEach(function (x) { if (!ids[x.id] && (!first || jget(hp + x.id, []).length > 1)) b.push(x); });
     return JSON.stringify(b);
   }
   function applyRemote(remote, hadSyncedBefore) {
@@ -207,11 +236,11 @@
         var cur = localStorage.getItem(k);
         if (dirty.indexOf(k) >= 0 && cur !== null && cur !== remote[k]) {
           var merged = null;
-          if (/^kairen\.history\./.test(k)) {
+          if (/^kairen\.(?:c\.[^.]+\.)?history\./.test(k)) {
             // при первом подключении нового устройства его пустая история (одно приветствие) не нужна
             merged = (first && (jget(k, []).length <= 1)) ? remote[k] : mergeHistory(cur, remote[k]);
-          } else if (k === LS.stories) {
-            merged = mergeStories(cur, remote[k], first);
+          } else if (/^kairen\.(?:c\.[^.]+\.)?stories$/.test(k)) {
+            merged = mergeStories(cur, remote[k], first, k);
           } else if (first) {
             merged = remote[k];                                  // первое подключение: общая копия главнее
           }
@@ -337,7 +366,7 @@
   }
 
   /* ---------- истории ---------- */
-  function storyKey(kind, id) { return "kairen." + kind + "." + (id || state.story); }
+  function storyKey(kind, id) { return CP + kind + "." + (id || state.story); }
   function getStories() { return jget(LS.stories, []); }
   function setStories(a) { jset(LS.stories, a); }
   function currentStory() { var id = state.story; return getStories().filter(function (s) { return s.id === id; })[0] || null; }
@@ -357,7 +386,43 @@
   function getPlot() { return lsGet(storyKey("plot"), ""); }
   function getMemory() { return lsGet(LS.memory, ""); }
   function getPersona() { return lsGet(LS.persona, "") || K.systemPrompt; }
-  function userName() { return lsGet(LS.userName, "") || K.userName || "Собеседница"; }
+  /* ---------- герои собеседницы: за кого она играет (общие для всех персонажей) ---------- */
+  var HERO_DEFAULTS = (window.KAIREN_HEROES && window.KAIREN_HEROES.length) ? window.KAIREN_HEROES : [{ id: "me", label: "Я", name: "Регина", pronouns: "она/её", desc: "" }];
+  function copyObj(o) { var c = {}, k; for (k in o) c[k] = o[k]; return c; }
+  function heroStore() { var s = jget(LS.heroes, []); return Array.isArray(s) ? s : []; }
+  function heroList() {
+    var st = heroStore(), byId = {}, out = [];
+    st.forEach(function (h) { if (h && h.id) byId[h.id] = h; });
+    HERO_DEFAULTS.forEach(function (d) {
+      var o = copyObj(d), s = byId[d.id], k;
+      if (s) for (k in s) if (s[k] !== undefined && s[k] !== null) o[k] = s[k];
+      o.builtin = true;
+      if (o.id === "me" && !(s && s.name)) o.name = lsGet(LS.userName, "") || o.name;
+      out.push(o);
+    });
+    st.forEach(function (h) {
+      if (!h || !h.id || HERO_DEFAULTS.some(function (d) { return d.id === h.id; })) return;
+      var o = copyObj(h); o.builtin = false; out.push(o);
+    });
+    return out;
+  }
+  function getHero(id) { var l = heroList(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function activeHero() { return getHero(lsGet(LS.heroActive, "me")) || heroList()[0]; }
+  function heroGender(h) { var p = String(h.pronouns || "").toLowerCase().replace(/^\s+/, ""); return /^он(\/|\s|$)/.test(p) ? "m" : /^она(\/|\s|$)/.test(p) ? "f" : "n"; }
+  function heroDesc(h) { var d = String(h.desc || "").trim(); return d || (h.id === "me" ? String(lsGet(LS.looks, "")).trim() : ""); }
+  function heroLabel(h) { return h.label || String(h.name || "?").split(" ")[0]; }
+  function userName() { return activeHero().name || "Собеседница"; }
+  function realName() { var me = getHero("me"); return (me && me.name) || "Собеседница"; }
+  function heroPrompt() {
+    var h = activeHero(), g = heroGender(h), d = heroDesc(h).replace(/\s+$/, "").replace(/\.$/, "");
+    var head = "Герой собеседницы сейчас: " + h.name + (h.pronouns ? ", " + h.pronouns : "") + (h.age ? ", " + h.age + " лет" : "") + (h.height ? ", рост " + h.height + " см" : "") + (d ? ". Описание: " + d : "") + ".";
+    var rule = g === "m" ? "Обращайся к герою на «ты» в мужском роде (ты пришёл, ты сказал), в третьем лице пиши «он» и называй его по имени."
+      : g === "f" ? "Обращайся к героине на «ты» в женском роде (ты пришла, ты сказала), в третьем лице пиши «она» и называй её по имени."
+      : "Обращайся к герою на «ты», избегая родовых форм, и называй его по имени.";
+    var who = h.id === "me" ? "Это сама собеседница, " + realName() + ": она играет себя. " : "За этого героя пишет собеседница (в жизни её зовут " + realName() + "). ";
+    return head + "\n" + who + rule + " Это главнее любых прежних указаний о роде собеседницы и её героя.";
+  }
+  function heroVerb() { var g = heroGender(activeHero()); return g === "m" ? "показывал" : g === "f" ? "показывала" : "показал(а)"; }
 
   function loadHistory() {
     var h = jget(storyKey("history"), []);
@@ -467,6 +532,7 @@
       if (last) wrap.classList.add("last");
       foot.appendChild(acts);
     }
+    if (role === "user" && m.hero) { var hh = getHero(m.hero); if (hh) { var tag = document.createElement("div"); tag.className = "who-tag"; var tf = document.createElement("span"); tf.className = "hero-face"; faceInto(tf, hh); var tn = document.createElement("span"); tn.textContent = hh.name; tag.appendChild(tf); tag.appendChild(tn); wrap.appendChild(tag); } }
     wrap.appendChild(b); wrap.appendChild(foot);
     chatEl.appendChild(wrap);
     return { wrap: wrap, bubble: b };
@@ -486,7 +552,7 @@
       typingEl.innerHTML = '<div class="bubble typing-bubble"><i></i><i></i><i></i></div>';
       chatEl.appendChild(typingEl); scrollDown(true);
     } else if (!on && typingEl) { typingEl.remove(); typingEl = null; }
-    statusEl.textContent = on ? (label || "пишет…") : "хранитель рун";
+    statusEl.textContent = on ? (label || "пишет…") : K.status;
     statusEl.classList.toggle("typing", on);
   }
   function setBusy(b) {
@@ -540,6 +606,7 @@
         state.history = state.history.slice(0, idx);
         var nm = { role: "user", content: text, ts: m.ts || Date.now() };
         if (m.media) nm.media = m.media;
+        if (m.hero) nm.hero = m.hero;
         state.history.push(nm);
         if (getMemIdx() > idx) setMemIdx(idx);
         saveHistory(); renderAll(); requestReply();
@@ -600,8 +667,8 @@
   function buildSystemPrompt(s) {
     var now = new Date();
     var days = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
-    var nm = userName();
-    var p = getPersona() + "\n\nТвою собеседницу зовут " + nm + ". Сейчас у неё " + days[now.getDay()] + ", " + fmtTime(now) + " (если поздно ночью, сам мягко заканчивай сцену).";
+    var nm = realName();
+    var p = getPersona() + "\n\n" + heroPrompt() + "\nСейчас у собеседницы " + days[now.getDay()] + ", " + fmtTime(now) + ".";
     if (s.notes && s.notes.trim()) p += "\n\nЗаметки, которые " + nm + " написала о себе сама (учитывай их в разговоре):\n" + s.notes.trim();
     var mem = getMemory().trim(), plot = getPlot().trim();
     if (mem) p += "\n\nТвоя летопись о ней и о вас (это твоя память из прошлых разговоров, опирайся на неё, вспоминай детали к месту, но не пересказывай целиком):\n" + mem;
@@ -621,7 +688,7 @@
     var withPhoto = lastUser >= 0 && tail[lastUser].media && lastUser === tail.length - 1;
     var msgs = tail.map(function (m, i) {
       var text = m.content || "";
-      if (m.media && !(withPhoto && i === lastUser)) text = (text ? text + "\n" : "") + "[" + userName() + " показывала тебе фото]";
+      if (m.media && !(withPhoto && i === lastUser)) text = (text ? text + "\n" : "") + "[" + userName() + " " + heroVerb() + " тебе фото]";
       return { role: m.role, content: text };
     });
     var sys = { role: "system", content: buildSystemPrompt(s) };
@@ -680,7 +747,7 @@
       if (aborted) return;
       if (e && e.http) showError(friendlyError(e.http, e.body, null, s), !had);
       else if (e && e.streamError) showError(friendlyError(e.streamError.code || 500, { error: e.streamError }, null, s), !had);
-      else if (e && e.empty) showError("Кайрен промолчал: модель вернула пустой ответ. Попробуй ещё раз или смени модель.", true);
+      else if (e && e.empty) showError(K.short + " промолчал: модель вернула пустой ответ. Попробуй ещё раз или смени модель.", true);
       else showError(friendlyError(0, null, e || true, s), !had);
     });
   }
@@ -743,12 +810,12 @@
     var to = Math.min(windowStart, from + SUMMARY_MAX);
     var storyId = state.story;
     var transcript = state.history.slice(from, to).filter(function (m) { return !isArt(m); }).map(function (m) {
-      return (m.role === "user" ? userName() + ": " : "Кайрен: ") + (m.content || "") + (m.media ? " [фото]" : "");
+      return (m.role === "user" ? userName() + ": " : K.short + ": ") + (m.content || "") + (m.media ? " [фото]" : "");
     }).join("\n\n");
     var prompt =
-      "Ты ведёшь долгую память Кайрена Вэйла о разговорах с собеседницей по имени " + userName() + ". Ниже две текущие записи и новый отрывок переписки, который скоро забудется. " +
+      "Ты ведёшь долгую память " + K.nameGen + " о разговорах с собеседницей по имени " + realName() + " (в сценах она может играть за разных героев, в отрывке подписано, кто говорит). Ниже две текущие записи и новый отрывок переписки, который скоро забудется. " +
       "Перепиши обе записи целиком, добавив из отрывка важное. Пиши по-русски, коротко, пунктами. Ничего не выдумывай, убирай устаревшее и повторы.\n\n" +
-      "Формат ответа строго такой:\n### О НЕЙ И НАС\n(факты, которые она рассказала о себе, своей жизни, людях рядом, вкусах и планах; как развиваются ваши отношения, договорённости, шутки, её просьбы к Кайрену; не длиннее 220 слов)\n" +
+      "Формат ответа строго такой:\n### О НЕЙ И НАС\n(факты, которые она рассказала о себе, своей жизни, людях рядом, вкусах и планах; как развиваются ваши отношения, договорённости, шутки, её просьбы к " + K.forms.dat + "; не длиннее 220 слов)\n" +
       "### СЮЖЕТ\n(что произошло в этой истории, где остановились, незакрытые нити; не длиннее 180 слов)\n\n" +
       "ТЕКУЩАЯ ЗАПИСЬ «О НЕЙ И НАС»:\n" + (getMemory().trim() || "(пусто)") + "\n\nТЕКУЩАЯ ЗАПИСЬ «СЮЖЕТ»:\n" + (getPlot().trim() || "(пусто)") +
       "\n\nНОВЫЙ ОТРЫВОК:\n" + transcript;
@@ -900,7 +967,7 @@
       else if (e.error !== "aborted") showError("Микрофон не сработал (" + e.error + ").", false);
     };
     rec.onend = function () {
-      rec = null; micBtn.classList.remove("on"); if (!state.busy) statusEl.textContent = "хранитель рун";
+      rec = null; micBtn.classList.remove("on"); if (!state.busy) statusEl.textContent = K.status;
       inputEl.value = (micBase + finalText).replace(/\s+$/, ""); autosize(); inputEl.focus();
       if (!sentErr && finalText.trim() && getSettings().micSend) send();
     };
@@ -949,12 +1016,12 @@
     var recent = state.history.slice(-8).filter(function (m) { return !isArt(m) && m.content; });
     if (!recent.length) { showError("Пока нечего рисовать: сначала поговорите.", false); return; }
     setBusy(true); hideError(); showTyping(true, "рисует сцену…");
-    var transcript = recent.map(function (m) { return (m.role === "user" ? userName() + ": " : "Кайрен: ") + m.content; }).join("\n");
+    var transcript = recent.map(function (m) { return (m.role === "user" ? userName() + ": " : K.short + ": ") + m.content; }).join("\n");
     var prompt =
       "Составь описание картинки для нейросети-художника по последнему моменту этой ролевой сцены. Пиши по-английски, одним абзацем, 60–110 слов, только описание, без вступлений.\n" +
-      "Стиль: dark fantasy digital painting, painterly, cinematic candlelight, glowing blue runes, deep blue and violet palette, highly detailed.\n" +
-      "Кайрен: " + K.appearance + "\n" +
-      userName() + ": " + (s.looks.trim() || "молодая женщина, внешность не уточнена — покажи её со спины или в полуобороте, в тени") + "\n" +
+      "Стиль: " + K.artStyle + ".\n" +
+      K.short + ": " + K.appearance + "\n" +
+      userName() + ": " + (heroDesc(activeHero()) || (heroGender(activeHero()) === "m" ? "молодой мужчина, внешность не уточнена — покажи его со спины или в полуобороте, в тени" : "молодая женщина, внешность не уточнена — покажи её со спины или в полуобороте, в тени")) + "\n" +
       "Покажи обстановку, позы, свет и настроение момента. Без текста и надписей на картинке. Без наготы и откровенных сцен: если момент интимный, передай его через взгляды, руки, близость и свет.\n\n" +
       "Сцена:\n" + transcript;
     var caption = "";
@@ -1061,7 +1128,7 @@
       return;
     }
     stopSpeak(); stopMic();
-    var msg = { role: "user", content: text, ts: Date.now() };
+    var msg = { role: "user", content: text, ts: Date.now(), hero: activeHero().id };
     var photo = state.attach;
     inputEl.value = ""; autosize(); clearAttach();
     var p = Promise.resolve();
@@ -1164,7 +1231,7 @@
       top.appendChild(title); top.appendChild(rm);
       var keys = document.createElement("input"); keys.type = "text"; keys.placeholder = "Ключевые слова через запятую (башня, обсерватория)"; keys.value = e.keys || "";
       keys.oninput = function () { e.keys = keys.value; };
-      var text = document.createElement("textarea"); text.rows = 3; text.placeholder = "Что Кайрену нужно знать об этом"; text.value = e.text || "";
+      var text = document.createElement("textarea"); text.rows = 3; text.placeholder = "Что " + K.forms.dat + " нужно знать об этом"; text.value = e.text || "";
       text.oninput = function () { e.text = text.value; };
       var al = document.createElement("label"); al.className = "check";
       var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!e.always; cb.onchange = function () { e.always = cb.checked; };
@@ -1213,7 +1280,7 @@
           return (j.media || []).reduce(function (p, m) { return p.then(function () { return mediaPut(m.id, m.data); }); }, Promise.resolve());
         }).then(function () { location.reload(); });
       });
-    }).catch(function () { showError("Это не похоже на копию Кайрена. Выбери файл kairen-backup-….json.", false); });
+    }).catch(function () { showError("Это не похоже на копию приложения. Выбери файл kairen-backup-….json.", false); });
   }
   function readText(f) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsText(f); }); }
   function maybeAutoBackup() {
@@ -1234,8 +1301,8 @@
   var setEl = $("settings"), fKey = $("f-key"), fModel = $("f-model"), fSel = $("f-model-select"), fNotes = $("f-notes"), fTemp = $("f-temp"), fHist = $("f-hist"), formMsg = $("form-msg");
   var fProv = $("f-provider"), fUrl = $("f-url"), fMem = $("f-memory"), fPlot = $("f-plot"), fVoice = $("f-voice"), fAuto = $("f-autovoice"), fRate = $("f-rate");
   var fPitch = $("f-pitch");
-  var fName = $("f-username"), fPersona = $("f-persona"), fGhTok = $("f-ghtoken"), fGhRepo = $("f-ghrepo");
-  var fVision = $("f-vision"), fImg = $("f-imgmodel"), fLooks = $("f-looks"), fMicSend = $("f-micsend"), fVol = $("f-volume"), fLimit = $("f-daylimit"), fAutoB = $("f-autobackup");
+  var fPersona = $("f-persona"), fGhTok = $("f-ghtoken"), fGhRepo = $("f-ghrepo");
+  var fVision = $("f-vision"), fImg = $("f-imgmodel"), fMicSend = $("f-micsend"), fVol = $("f-volume"), fLimit = $("f-daylimit"), fAutoB = $("f-autobackup");
   K.models.forEach(function (m) { var o = document.createElement("option"); o.value = m.id; o.textContent = m.label; fSel.appendChild(o); });
   var custom = document.createElement("option"); custom.value = ""; custom.textContent = "Другая модель (впиши id ниже)"; fSel.appendChild(custom);
 
@@ -1285,17 +1352,17 @@
   }
   if (synth && synth.addEventListener) synth.addEventListener("voiceschanged", function () { if (!setEl.hidden) fillVoices(fVoice.value || getSettings().voice); });
   $("btn-testvoice").addEventListener("click", function () {
-    speakText("*усмехается* Ну что, так лучше слышно? Садись ближе к огню" + (lsGet("kairen.userName", K.userName || "") ? ", " + userName() : "") + ".", null, { voice: fVoice.value, rate: parseFloat(String(fRate.value).replace(",", ".")) || 1, pitch: parseFloat(fPitch.value) || 0.7 });
+    speakText(K.testVoice + ", " + userName() + ".", null, { voice: fVoice.value, rate: parseFloat(String(fRate.value).replace(",", ".")) || 1, pitch: parseFloat(fPitch.value) || 0.7 });
   });
 
   function openSettings(first) {
     var s = getSettings();
     fProv.value = s.provider; if (!fProv.value) fProv.value = "proxyapi"; fUrl.value = s.url;
     fKey.value = s.key; fModel.value = s.model; fVision.value = s.vision; fImg.value = s.imgModel;
-    fNotes.value = s.notes; fLooks.value = s.looks; fTemp.value = isNaN(s.temp) ? 0.9 : s.temp; fHist.value = s.hist;
+    fNotes.value = s.notes; fTemp.value = isNaN(s.temp) ? 0.9 : s.temp; fHist.value = s.hist;
     fMem.value = getMemory(); fPlot.value = getPlot(); fAuto.checked = s.autoVoice; fRate.value = s.rate; fPitch.value = s.pitch; fMicSend.checked = s.micSend;
     fVol.value = s.volume; fLimit.value = s.dayLimit || 0; fAutoB.checked = s.autoBackup;
-    fName.value = lsGet(LS.userName, "") || K.userName || ""; fPersona.value = getPersona();
+    fPersona.value = getPersona(); renderHeroSelect();
     fGhTok.value = lsGet(LS.syncToken, ""); fGhRepo.value = lsGet(LS.syncRepo, "") || "kairen-data";
     setSyncStatus(syncOn() ? (sync.status || "Синхронизация подключена: " + lsGet(LS.syncOwner, "") + "/" + lsGet(LS.syncRepo, "") + ".") : "Синхронизация не подключена.");
     fillVoices(s.voice); syncProvider(); syncSelect(); showSpend(); updateBackupHint();
@@ -1308,13 +1375,12 @@
   function num(v, d, lo, hi) { var n = parseFloat(String(v).replace(",", ".")); if (isNaN(n)) n = d; return Math.max(lo, Math.min(hi, n)); }
   function saveSettings() {
     var prov = fProv.value, url = fUrl.value.trim(), key = fKey.value.trim(), model = fModel.value.trim();
-    if (prov !== "custom" && !key) { formMsg.hidden = false; formMsg.textContent = "Вставь ключ: без него Кайрен не сможет ответить."; fKey.focus(); return; }
+    if (prov !== "custom" && !key) { formMsg.hidden = false; formMsg.textContent = "Вставь ключ: без него " + K.short + " не сможет ответить."; fKey.focus(); return; }
     if (prov === "custom" && !/^https?:\/\//i.test(url)) { formMsg.hidden = false; formMsg.textContent = "Впиши адрес сервиса целиком, начиная с http:// или https://."; fUrl.focus(); return; }
     var keyChanged = key !== lsGet(LS.key, "");
     lsSet(LS.provider, prov); lsSet(LS.url, url); lsSet(LS.key, key);
     lsSet(LS.model, model || K.defaultModel); lsSet(LS.vision, fVision.value.trim() || DEFAULT_VISION); lsSet(LS.imgModel, fImg.value.trim() || DEFAULT_IMAGE);
-    lsSet(LS.notes, fNotes.value); lsSet(LS.looks, fLooks.value);
-    if (fName.value.trim()) lsSet(LS.userName, fName.value.trim());
+    lsSet(LS.notes, fNotes.value);
     if (fPersona.value.trim() && fPersona.value !== getPersona()) lsSet(LS.persona, fPersona.value);
     lsSet(LS.temp, String(num(fTemp.value, 0.9, 0, 1.5))); lsSet(LS.hist, String(Math.round(num(fHist.value, 40, 4, 200))));
     lsSet(LS.memory, fMem.value); lsSet(storyKey("plot"), fPlot.value);
@@ -1345,7 +1411,199 @@
     state.history = [{ role: "assistant", content: K.firstMessage, ts: Date.now() }];
     saveHistory(); renderAll();
   }
+  /* ================= персонажи ================= */
+  var NAME_RE = /Кайрен(ом|а|у|е)?(?![а-яёА-ЯЁ])/g;
+  function renameText(s) {
+    return s.replace(NAME_RE, function (m, suf) {
+      return suf === "ом" ? K.forms.ins : suf === "а" ? K.forms.gen : suf === "у" ? K.forms.dat : suf === "е" ? K.forms.prep : K.forms.nom;
+    });
+  }
+  function renameDom(root) {
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n, nodes = [];
+    while ((n = w.nextNode())) { var p = n.parentNode && n.parentNode.nodeName; if (p !== "SCRIPT" && p !== "STYLE") nodes.push(n); }
+    nodes.forEach(function (t) { if (NAME_RE.test(t.nodeValue)) { NAME_RE.lastIndex = 0; t.nodeValue = renameText(t.nodeValue); } NAME_RE.lastIndex = 0; });
+    var els = root.querySelectorAll("[placeholder],[title],[aria-label],[alt]");
+    for (var i = 0; i < els.length; i++) ["placeholder", "title", "aria-label", "alt"].forEach(function (at) {
+      var v = els[i].getAttribute(at); if (v && /Кайрен/.test(v)) els[i].setAttribute(at, renameText(v));
+    });
+  }
+  function applyChar() {
+    if (CH.id !== "kairen") renameDom(document.body);
+    document.title = K.short;
+    var meta = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (meta) meta.setAttribute("content", K.short);
+    document.body.setAttribute("data-char", K.charId);
+    var img = document.querySelector("#btn-chars img"); if (img) { img.src = K.portrait; img.alt = K.short; }
+    var ic = document.querySelector('link[rel="icon"]'); if (ic) ic.setAttribute("href", K.portrait);
+    var nm = document.querySelector(".top .name"); if (nm) nm.textContent = K.name;
+    statusEl.textContent = K.status;
+    inputEl.placeholder = K.placeholder;
+  }
+  var charsEl = $("chars");
+  function switchChar(id) {
+    if (!findChar(id) || id === CH.id) { charsEl.hidden = true; return; }
+    if (state.abort) state.abort.abort();
+    stopSpeak(); stopMic();
+    try { localStorage.setItem(CHAR_KEY, id); } catch (e) {}
+    try { if (location.search) history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+    // страница перезагружается: у каждого персонажа свои ключи, ничего не смешивается
+    setTimeout(function () { location.reload(); }, state.busy ? 250 : 0);
+  }
+  function charMsgCount(id) {
+    var p = charPrefix(id), n = 0;
+    var st = jget(p + "stories", []);
+    if (Array.isArray(st)) st.forEach(function (s) { var h = jget(p + "history." + s.id, []); if (Array.isArray(h)) n += h.length; });
+    return n;
+  }
+  function renderChars() {
+    var list = $("char-list"); list.innerHTML = "";
+    CHARS.forEach(function (c) {
+      var forms = c.forms || {}, name = c.name || c.id;
+      var card = document.createElement("button"); card.type = "button"; card.className = "char-card" + (c.id === CH.id ? " current" : "");
+      card.setAttribute("data-char", c.id);
+      var im = document.createElement("img"); im.src = c.portrait || "portrait_256.png"; im.alt = "";
+      var tx = document.createElement("span"); tx.className = "char-txt";
+      var nm = document.createElement("span"); nm.className = "char-name"; nm.textContent = name;
+      var tg = document.createElement("span"); tg.className = "char-tag"; tg.textContent = c.tagline || "";
+      var mt = document.createElement("span"); mt.className = "char-meta";
+      var cnt = charMsgCount(c.id);
+      mt.textContent = c.id === CH.id ? "сейчас" : (cnt ? cnt + " сообщ." : "новый чат");
+      tx.appendChild(nm); tx.appendChild(tg); tx.appendChild(mt);
+      card.appendChild(im); card.appendChild(tx);
+      card.onclick = function () { switchChar(c.id); };
+      list.appendChild(card);
+    });
+  }
+  $("btn-chars").addEventListener("click", function () { renderChars(); charsEl.hidden = false; });
+  $("chars-close").addEventListener("click", function () { charsEl.hidden = true; });
+  charsEl.addEventListener("keydown", function (e) { if (e.key === "Escape") charsEl.hidden = true; });
+  /* ---------- герои: переключатель и редактор ---------- */
+  var heroesEl = $("heroes"), heroEdit = null;
+  function faceInto(el, h) {
+    el.innerHTML = ""; el.classList.remove("has-img");
+    var ini = function () { el.classList.remove("has-img"); el.textContent = (heroLabel(h) || "?").charAt(0).toUpperCase(); };
+    if (h.photoMedia) {
+      var img = document.createElement("img"); img.alt = ""; el.appendChild(img); el.classList.add("has-img");
+      mediaGet(h.photoMedia).then(function (d) { if (d) img.src = d; else { img.remove(); ini(); } });
+    } else if (h.photo) {
+      var im2 = document.createElement("img"); im2.alt = ""; im2.src = h.photo; el.appendChild(im2); el.classList.add("has-img");
+    } else ini();
+  }
+  function renderHeroBtn() {
+    var h = activeHero();
+    faceInto($("hero-face"), h);
+    $("hero-label").textContent = heroLabel(h);
+    $("btn-hero").title = "Ты играешь за: " + h.name + ". Нажми, чтобы сменить героя.";
+  }
+  function renderHeroSelect() {
+    var sel = $("f-hero"); if (!sel) return;
+    sel.innerHTML = "";
+    heroList().forEach(function (h) { var o = document.createElement("option"); o.value = h.id; o.textContent = h.name + (h.pronouns ? " (" + h.pronouns + ")" : ""); sel.appendChild(o); });
+    sel.value = activeHero().id;
+  }
+  function setActiveHero(id) {
+    if (!getHero(id)) return;
+    lsSet(LS.heroActive, id);
+    renderHeroBtn(); renderHeroSelect(); renderHeroList();
+  }
+  function heroMeta(h) { return [h.pronouns, h.age ? h.age + " лет" : "", h.height ? h.height + " см" : ""].filter(Boolean).join(" · "); }
+  function renderHeroList() {
+    var list = $("hero-list"); if (!list) return; list.innerHTML = "";
+    var cur = activeHero().id;
+    heroList().forEach(function (h) {
+      var card = document.createElement("div"); card.className = "char-card hero-card" + (h.id === cur ? " current" : "");
+      var face = document.createElement("span"); face.className = "hero-face big"; faceInto(face, h);
+      var tx = document.createElement("span"); tx.className = "char-txt";
+      var nm = document.createElement("span"); nm.className = "char-name"; nm.textContent = h.name;
+      var mt = document.createElement("span"); mt.className = "char-tag"; mt.textContent = heroMeta(h);
+      var ds = document.createElement("span"); ds.className = "char-tag clamp"; ds.textContent = heroDesc(h) || "Описание не заполнено";
+      var st = document.createElement("span"); st.className = "char-meta"; st.textContent = h.id === cur ? "играешь сейчас" : "выбрать";
+      tx.appendChild(nm); tx.appendChild(mt); tx.appendChild(ds); tx.appendChild(st);
+      var ed = document.createElement("button"); ed.type = "button"; ed.className = "ghost small"; ed.textContent = "Изменить";
+      ed.onclick = function (e) { e.stopPropagation(); openHeroEdit(h.id); };
+      card.appendChild(face); card.appendChild(tx); card.appendChild(ed);
+      card.onclick = function () { setActiveHero(h.id); };
+      list.appendChild(card);
+    });
+  }
+  function openHeroes() { closeHeroEdit(); renderHeroList(); heroesEl.hidden = false; }
+  function closeHeroEdit() { heroEdit = null; $("hero-edit").hidden = true; $("hero-list-box").hidden = false; }
+  function openHeroEdit(id) {
+    var h = id ? getHero(id) : { id: "", name: "", pronouns: "", age: "", height: "", desc: "", photo: "", photoMedia: "", builtin: false };
+    heroEdit = { id: id || "", builtin: !!h.builtin, label: h.builtin ? h.label : "", photo: h.photo || "", photoMedia: h.photoMedia || "", newData: null };
+    $("he-title").textContent = id ? "Герой: " + h.name : "Новый герой";
+    $("he-name").value = h.name || ""; $("he-pron").value = h.pronouns || ""; $("he-age").value = h.age || ""; $("he-height").value = h.height || "";
+    $("he-desc").value = id ? (h.desc || (h.id === "me" ? heroDesc(h) : "")) : "";
+    $("he-delete").hidden = !id || h.builtin; $("he-reset").hidden = !id || !h.builtin;
+    heroEditFace();
+    $("hero-list-box").hidden = true; $("hero-edit").hidden = false; heroesEl.hidden = false; $("he-name").focus();
+  }
+  function heroEditFace() {
+    var f = $("he-face"), tmp = { label: heroEdit.label || $("he-name").value || "?", name: $("he-name").value || "?" };
+    if (heroEdit.newData) { f.innerHTML = ""; var i = document.createElement("img"); i.alt = ""; i.src = heroEdit.newData; f.appendChild(i); f.classList.add("has-img"); }
+    else { tmp.photo = heroEdit.photo; tmp.photoMedia = heroEdit.photoMedia; faceInto(f, tmp); }
+  }
+  function storeHero(rec) {
+    var st = heroStore(), done = false;
+    st = st.map(function (x) { if (x && x.id === rec.id) { done = true; return rec; } return x; });
+    if (!done) st.push(rec);
+    jset(LS.heroes, st);
+  }
+  function saveHeroEdit() {
+    var name = $("he-name").value.trim();
+    if (!name) { $("he-name").focus(); return; }
+    var isNew = !heroEdit.id, id = heroEdit.id || newId("hr");
+    var rec = { id: id, name: name, pronouns: $("he-pron").value.trim(), age: $("he-age").value.trim(), height: $("he-height").value.trim(), desc: $("he-desc").value.trim(), photo: heroEdit.photo, photoMedia: heroEdit.photoMedia };
+    if (!heroEdit.builtin) rec.label = name.split(" ")[0];
+    var finish = function () {
+      storeHero(rec);
+      if (isNew) lsSet(LS.heroActive, id);
+      closeHeroEdit(); renderHeroBtn(); renderHeroSelect(); renderHeroList(); renderAll();
+    };
+    if (heroEdit.newData) {
+      var mid = newId("hp"); rec.photoMedia = mid; rec.photo = "";
+      mediaPut(mid, heroEdit.newData).then(finish, finish);
+    } else finish();
+  }
+  $("btn-hero").addEventListener("click", openHeroes);
+  $("heroes-close").addEventListener("click", function () { heroesEl.hidden = true; closeHeroEdit(); });
+  $("btn-hero-add").addEventListener("click", function () { openHeroEdit(""); });
+  $("he-cancel").addEventListener("click", closeHeroEdit);
+  $("he-save").addEventListener("click", saveHeroEdit);
+  $("he-name").addEventListener("input", function () { if (heroEdit && !heroEdit.newData && !heroEdit.photo && !heroEdit.photoMedia) heroEditFace(); });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-pron]"), function (b) { b.addEventListener("click", function () { $("he-pron").value = b.getAttribute("data-pron"); }); });
+  $("he-photo").addEventListener("click", function () { $("he-file").click(); });
+  $("he-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (!f || !/^image\//.test(f.type)) return;
+    readFile(f).then(function (d) { return resizeImage(d, 256, 0.88); }).then(function (small) { heroEdit.newData = small; heroEditFace(); }).catch(function () { showError("Не получилось открыть эту картинку. Попробуй JPG или PNG.", false); });
+  });
+  $("he-photo-clear").addEventListener("click", function () { heroEdit.newData = null; heroEdit.photo = ""; heroEdit.photoMedia = ""; heroEditFace(); });
+  $("he-delete").addEventListener("click", function () {
+    var id = heroEdit.id, h = getHero(id);
+    confirmBox("Удалить героя «" + (h ? h.name : "") + "»?", "Старые сообщения останутся, но без подписи героя.", "Удалить", function () {
+      jset(LS.heroes, heroStore().filter(function (x) { return x && x.id !== id; }));
+      if (activeHero().id === id || lsGet(LS.heroActive, "me") === id) lsSet(LS.heroActive, "me");
+      closeHeroEdit(); renderHeroBtn(); renderHeroSelect(); renderHeroList(); renderAll();
+    });
+  });
+  $("he-reset").addEventListener("click", function () {
+    var id = heroEdit.id;
+    jset(LS.heroes, heroStore().filter(function (x) { return x && x.id !== id; }));
+    closeHeroEdit(); renderHeroBtn(); renderHeroSelect(); renderHeroList(); renderAll();
+  });
+  heroesEl.addEventListener("keydown", function (e) { if (e.key === "Escape") { if (heroEdit) closeHeroEdit(); else heroesEl.hidden = true; } });
+  $("f-hero").addEventListener("change", function () { setActiveHero(this.value); });
+  $("btn-hero-edit").addEventListener("click", openHeroes);
+  renderHeroBtn(); renderHeroSelect();
+
+  applyChar();
+
   migrate();
+  // новая версия характера: один раз перезаписываем сохранённый характер текстом из character.js
+  if (CH.personaVersion) {
+    var pv = String(CH.personaVersion);
+    if (lsGet(LS.personaVer, "") !== pv) { lsSet(LS.persona, K.systemPrompt); lsSet(LS.personaVer, pv); }
+  }
   // личный характер и имя из локального character.js переносим в общие данные (на открытой странице их нет)
   if (K.personal) {
     if (!lsGet(LS.persona, "")) lsSet(LS.persona, K.systemPrompt);
@@ -1359,5 +1617,5 @@
   if (!readyToTalk(getSettings())) openSettings(true); else { inputEl.focus(); fetchBalance(); }
   startSyncLoop();
 
-  window.__kairen = { state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow };
+  window.__kairen = { char: CH.id, prefix: CP, K: K, switchChar: switchChar, state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow };
 })();

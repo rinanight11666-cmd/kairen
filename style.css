@@ -197,3 +197,67 @@ body.busy .acts{opacity:0!important;pointer-events:none}
   .composer textarea,.panel input,.panel textarea,.panel select,.edit-box textarea{font-size:16px}
 }
 @media (hover:none){ .acts{opacity:.55} .act{width:30px;height:30px} }
+
+
+/* ===== персонажи ===== */
+.avatar{border:0;cursor:pointer;position:relative;display:block}
+.avatar:focus-visible{outline:2px solid var(--rune);outline-offset:3px}
+.avatar .swap{position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#0a1020;border:1px solid var(--silver-line);box-shadow:0 0 8px var(--rune-soft);transition:.2s}
+.avatar .swap svg{width:12px;height:12px;fill:none;stroke:var(--silver);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.avatar:hover .swap{border-color:var(--rune)}
+.chars{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.char-card{display:flex;gap:12px;align-items:center;text-align:left;padding:10px;border:1px solid var(--silver-line);border-radius:14px;background:rgba(16,24,43,.55);cursor:pointer;transition:.2s;width:100%}
+.char-card:hover{border-color:var(--rune);box-shadow:0 0 14px var(--rune-soft)}
+.char-card.current{border-color:var(--rune);box-shadow:0 0 14px var(--rune-soft)}
+.char-card img{width:56px;height:56px;border-radius:50%;object-fit:cover;flex:none;border:2px solid #05080f;box-shadow:0 0 0 1px var(--silver-line)}
+.char-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.char-name{font:600 16px Georgia,serif;letter-spacing:.03em;color:#eef3fb}
+.char-tag{font-size:12.5px;color:var(--silver-dim);line-height:1.35}
+.char-meta{font-size:12px;color:var(--rune)}
+
+/* ===== герои собеседницы ===== */
+.hero-btn{display:flex;align-items:center;gap:6px;height:38px;padding:0 11px 0 4px;border-radius:19px;border:1px solid var(--silver-line);background:rgba(16,24,43,.7);cursor:pointer;flex:none;transition:.2s}
+.hero-btn:hover{border-color:var(--rune);box-shadow:0 0 12px var(--rune-soft)}
+.hero-label{font-size:13px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--silver)}
+.hero-face{width:30px;height:30px;border-radius:50%;overflow:hidden;display:grid;place-items:center;flex:none;background:linear-gradient(135deg,#34508c,#1d315c);color:#fff;font:600 14px Georgia,serif;border:1px solid var(--silver-line)}
+.hero-face img{width:100%;height:100%;object-fit:cover;display:block}
+.hero-face.big{width:56px;height:56px;font-size:22px}
+.who-tag{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--silver-dim);margin:0 6px 3px;align-self:flex-end}
+.who-tag .hero-face{width:16px;height:16px;font-size:9px;border-width:0}
+.hero-card{cursor:pointer}
+.hero-card .char-txt{flex:1}
+.char-tag.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.he-title{margin-top:4px}
+.he-photo-row{display:flex;gap:12px;align-items:center;margin:8px 0}
+@media (max-width:440px){.hero-label{display:none}.hero-btn{padding:0 4px}.hero-face{width:30px;height:30px}}
+
+/* тема Кассиана: бетон и кровь, современный триллер */
+body[data-char="kassian"]{
+  --bg0:#08090a; --bg1:#111315; --bg2:#1a1d20;
+  --silver:#d5d8da; --silver-dim:#8b9196; --silver-line:#32373b;
+  --rune:#c4262e; --rune-soft:rgba(196,38,46,.35); --violet:#7a1a20;
+  --me:#23272b; --him:#17191c;
+  background:
+    radial-gradient(900px 500px at 50% -10%, rgba(120,128,134,.16), transparent 60%),
+    radial-gradient(600px 400px at 100% 100%, rgba(150,20,30,.12), transparent 60%),
+    linear-gradient(180deg,var(--bg1),var(--bg0));
+}
+body[data-char="kassian"] .runes,body[data-char="kassian"] #btn-sound{display:none}
+body[data-char="kassian"] .top{background:linear-gradient(180deg,rgba(26,29,32,.97),rgba(12,13,15,.9))}
+body[data-char="kassian"] .avatar{background:linear-gradient(135deg,#cfd3d6,#5b6165 45%,#aeb3b7);animation:glow-k 4s ease-in-out infinite}
+@keyframes glow-k{0%,100%{box-shadow:0 0 0 1px #000,0 0 12px var(--rune-soft),0 0 26px rgba(196,38,46,.08)}50%{box-shadow:0 0 0 1px #000,0 0 22px rgba(196,38,46,.55),0 0 44px rgba(196,38,46,.18)}}
+body[data-char="kassian"] .name{font-family:"Segoe UI","Noto Sans",system-ui,sans-serif;font-weight:700;letter-spacing:.08em;text-transform:uppercase;font-size:17px;text-shadow:none}
+body[data-char="kassian"] .who:hover{background:rgba(196,38,46,.07)}
+body[data-char="kassian"] .him .bubble{background:linear-gradient(180deg,var(--him),#0e1012);box-shadow:none;border-radius:6px 14px 14px 14px}
+body[data-char="kassian"] .me .bubble{background:linear-gradient(180deg,#2c3136,var(--me));border-color:#4a5157;border-radius:14px 6px 14px 14px}
+body[data-char="kassian"] .bubble em{color:#b9bfc4}
+body[data-char="kassian"] .composer{background:rgba(12,13,15,.94)}
+body[data-char="kassian"] .panel{background:linear-gradient(180deg,#1b1e21,#0d0f10)}
+body[data-char="kassian"] .composer textarea,body[data-char="kassian"] .panel input,body[data-char="kassian"] .panel select,body[data-char="kassian"] .panel textarea{background:#0e1012}
+body[data-char="kassian"] .send{border-color:#a8454b;background:radial-gradient(circle at 30% 30%,#b8252d,#5a1015)}
+body[data-char="kassian"] .primary{background:linear-gradient(180deg,#8e1f27,#5a1015);border-color:#b8545a}
+body[data-char="kassian"] .icon-btn,body[data-char="kassian"] .hero-btn{background:rgba(26,29,32,.8)}
+body[data-char="kassian"] .avatar .swap{background:#0e1012}
+body[data-char="kassian"] .hero-face{background:linear-gradient(135deg,#4a5157,#23272b)}
+@keyframes pulse-k{50%{box-shadow:0 0 22px rgba(196,38,46,.8)}}
+body[data-char="kassian"] #btn-mic.on{animation:pulse-k 1.2s infinite}
