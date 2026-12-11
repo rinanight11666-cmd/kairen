@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080d1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Кайрен">
+<title>Кайрен</title>
+<link rel="icon" type="image/png" href="portrait_256.png">
+<link rel="apple-touch-icon" href="icon_180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="runes" aria-hidden="true"><svg viewBox="0 0 24 32"><path d="M6 30V2M6 10L18 3M6 18L18 11"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2L18 12V30"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2M6 9L18 16L6 23"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2M6 4L18 11M6 13L18 20"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2L17 8L6 16L18 30"/></svg><svg viewBox="0 0 24 32"><path d="M16 4L7 16L16 28"/></svg><svg viewBox="0 0 24 32"><path d="M12 30V2M12 14L4 4M12 14L20 4"/></svg><svg viewBox="0 0 24 32"><path d="M12 2L19 10L12 18L5 10ZM5 30L12 18L19 30"/></svg></div>
+
+<div id="app">
+  <header class="top">
+    <div class="avatar"><img src="portrait_256.png" alt="Кайрен"></div>
+    <button class="who" id="btn-stories" title="Истории" aria-label="Истории">
+      <span class="name">Кайрен Вэйл</span>
+      <span class="status"><span id="status">хранитель рун</span><span class="story-name" id="story-name"></span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>
+    </button>
+    <button class="icon-btn" id="btn-sound" title="Звук камина" aria-label="Звук камина">
+      <svg viewBox="0 0 24 24"><path d="M12 3c1 3 4 4.5 4 8.5a4 4 0 0 1-8 0c0-1.6.7-2.7 1.5-3.5.2 1.5 1 2.3 1.8 2.6C11 8.5 11 5.5 12 3z"/><path d="M5 21h14"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-draw" title="Нарисовать сцену" aria-label="Нарисовать сцену">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-world" title="Книга мира" aria-label="Книга мира">
+      <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7M8 11h5"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-settings" title="Настройки" aria-label="Настройки">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </header>
+
+  <main id="chat" class="chat" aria-live="polite"></main>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <div id="attach-preview" class="attach-preview" hidden>
+    <img id="attach-img" alt="Фото к сообщению">
+    <span>Фото к следующему сообщению</span>
+    <button type="button" id="attach-remove" title="Убрать фото" aria-label="Убрать фото">×</button>
+  </div>
+
+  <footer class="composer">
+    <button class="tool-btn" id="btn-attach" title="Показать фото (можно и вставить Ctrl+V)" aria-label="Прикрепить фото">
+      <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7L10 17.8a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
+    </button>
+    <input type="file" id="file-photo" accept="image/*" hidden>
+    <textarea id="input" rows="1" placeholder="Напиши Кайрену…" title="Enter отправляет, Shift+Enter новая строка" autofocus></textarea>
+    <button class="tool-btn" id="btn-mic" title="Сказать голосом" aria-label="Сказать голосом">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <button id="btn-send" class="send" title="Отправить" aria-label="Отправить">
+      <svg class="i-send" viewBox="0 0 24 24"><path d="M3 11.5 21 3l-7.5 18-2.7-7.8z"/></svg>
+      <svg class="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+    </button>
+  </footer>
+</div>
+
+<!-- Настройки -->
+<div id="settings" class="overlay" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <h2 id="settings-title">Настройки</h2>
+
+    <h3>Подключение</h3>
+    <label for="f-provider">Сервис</label>
+    <select id="f-provider">
+      <option value="proxyapi">ProxyAPI (оплата в рублях)</option>
+      <option value="openrouter">OpenRouter (из России не работает с лета 2026)</option>
+      <option value="custom">Другой сервис или своя модель</option>
+    </select>
+    <div id="custom-url-box" hidden>
+      <input id="f-url" type="text" autocomplete="off" spellcheck="false" placeholder="например http://localhost:1234/v1">
+      <p class="hint">Подойдёт любой сервис с OpenAI-совместимым API: LM Studio или Ollama на этом компьютере (<b>http://localhost:1234/v1</b>, <b>http://localhost:11434/v1</b>) или посредник, который продаёт доступ к моделям. Адрес возьми в его инструкции.</p>
+    </div>
+
+    <label for="f-key" id="key-label">Ключ ProxyAPI</label>
+    <div class="row">
+      <input id="f-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…">
+      <button type="button" class="ghost small" id="btn-showkey">Показать</button>
+    </div>
+    <p class="hint" id="key-hint"></p>
+
+    <label for="f-model-select">Модель для разговора</label>
+    <select id="f-model-select"></select>
+    <input id="f-model" type="text" autocomplete="off" spellcheck="false" placeholder="id модели, например deepseek/deepseek-v3.2">
+    <p class="hint" id="model-hint"></p>
+
+    <div class="two">
+      <div>
+        <label for="f-vision">Модель для фото</label>
+        <input id="f-vision" type="text" autocomplete="off" spellcheck="false">
+      </div>
+      <div>
+        <label for="f-imgmodel">Модель для рисунков</label>
+        <input id="f-imgmodel" type="text" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <p class="hint">Когда ты показываешь фото, ответ пишет модель, которая видит картинки. По умолчанию это DeepSeek V4.1 Flash, она дешёвая. Рисунки сцен делает модель изображений.</p>
+
+    <h3>Расходы</h3>
+    <p class="spend" id="spend-line">—</p>
+    <div class="two">
+      <div>
+        <label for="f-daylimit">Лимит в день, ₽ (0 — без лимита)</label>
+        <input id="f-daylimit" type="number" min="0" step="10">
+      </div>
+      <div class="bottom-btn"><button type="button" class="ghost small" id="btn-balance">Обновить баланс</button></div>
+    </div>
+    <p class="hint" id="spend-hint">Чтобы приложение видело баланс, в кабинете ProxyAPI открой <b>Ключи API</b> → свой ключ → включи разрешение <b>«Запрос баланса»</b>. Жёсткий лимит надёжнее задать там же: <b>бюджет ключа</b>.</p>
+
+    <h3>Память</h3>
+    <label for="f-username">Как тебя зовут</label>
+    <input id="f-username" type="text" autocomplete="off" placeholder="Имя, которым Кайрен тебя называет">
+
+    <label for="f-notes">Что я о тебе помню</label>
+    <textarea id="f-notes" rows="3" placeholder="Например: чем ты занимаешься, что любишь, кто рядом с тобой…"></textarea>
+    <p class="hint">Кайрен будет учитывать эти заметки в каждом разговоре.</p>
+
+    <label for="f-looks">Как ты выглядишь (для рисунков)</label>
+    <textarea id="f-looks" rows="2" placeholder="Например: тёмные волнистые волосы до плеч, зелёные глаза, люблю длинные платья"></textarea>
+
+    <label for="f-memory">Летопись: о тебе и вас (общая для всех историй)</label>
+    <textarea id="f-memory" rows="4" placeholder="Пока пусто. Кайрен сам запишет сюда главное, когда старые сообщения перестанут помещаться в разговор."></textarea>
+    <label for="f-plot">Сюжет этой истории</label>
+    <textarea id="f-plot" rows="3" placeholder="Пока пусто. Сюда Кайрен записывает, что произошло в текущей истории."></textarea>
+    <p class="hint">Обе части он ведёт сам. Можно править вручную или стереть.</p>
+
+    <label for="f-persona">Характер Кайрена</label>
+    <textarea id="f-persona" rows="6"></textarea>
+    <p class="hint">Это его описание для модели: кто он, как говорит, чего не делает. Меняй осторожно: от этого текста зависит, каким он будет.</p>
+
+    <div class="two">
+      <div>
+        <label for="f-temp">Живость (0–1,5)</label>
+        <input id="f-temp" type="number" min="0" max="1.5" step="0.05">
+      </div>
+      <div>
+        <label for="f-hist">Сколько сообщений помнить</label>
+        <input id="f-hist" type="number" min="4" max="200" step="2">
+      </div>
+    </div>
+
+    <h3>Голос</h3>
+    <label for="f-voice">Голос Кайрена</label>
+    <div class="row">
+      <select id="f-voice"></select>
+      <button type="button" class="ghost small" id="btn-testvoice">Послушать</button>
+    </div>
+    <div class="two">
+      <label class="check"><input id="f-autovoice" type="checkbox"> Читать ответы вслух сам</label>
+      <div>
+        <label for="f-rate">Скорость речи</label>
+        <input id="f-rate" type="number" min="0.5" max="2" step="0.05">
+      </div>
+    </div>
+    <label class="check"><input id="f-micsend" type="checkbox"> Отправлять сразу, когда я договорила в микрофон</label>
+    <p class="hint">Действия в *звёздочках* он не читает, только речь. Самые живые голоса в Edge: <b>Dmitry Online (Natural)</b> и <b>Svetlana Online (Natural)</b>. Если включить обе галочки, получится почти живой разговор голосом.</p>
+
+    <h3>Атмосфера</h3>
+    <label for="f-volume">Громкость камина</label>
+    <input id="f-volume" type="range" min="0" max="1" step="0.05">
+
+    <h3>Телефон и компьютер</h3>
+    <p class="hint">Чтобы переписка была общей на всех устройствах, Кайрен хранит её в твоём <b>закрытом</b> репозитории на GitHub. На каждом устройстве один раз вставь токен GitHub и нажми «Подключить». Ключ ProxyAPI в общую копию не попадает, его нужно вставить на каждом устройстве.</p>
+    <label for="f-ghtoken">Токен GitHub</label>
+    <input id="f-ghtoken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+    <label for="f-ghrepo">Закрытый репозиторий для переписки</label>
+    <input id="f-ghrepo" type="text" autocomplete="off" spellcheck="false" placeholder="kairen-data">
+    <div class="row wrap">
+      <button type="button" class="ghost small" id="btn-sync-connect">Подключить</button>
+      <button type="button" class="ghost small" id="btn-sync-now">Синхронизировать сейчас</button>
+      <button type="button" class="ghost small danger" id="btn-sync-off">Отключить на этом устройстве</button>
+    </div>
+    <p class="spend" id="sync-status">Синхронизация не подключена.</p>
+
+    <h3>Резервная копия</h3>
+    <div class="row wrap">
+      <button type="button" class="ghost small" id="btn-export">Сохранить копию в файл</button>
+      <button type="button" class="ghost small" id="btn-import">Загрузить из файла</button>
+      <input type="file" id="file-import" accept=".json,application/json" hidden>
+    </div>
+    <label class="check"><input id="f-autobackup" type="checkbox"> Раз в день сохранять копию в «Загрузки» сама</label>
+    <p class="hint" id="backup-hint">В копию входят все истории, летопись, книга мира, фото и рисунки. Ключа в ней нет.</p>
+
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="btn-cancel">Закрыть</button>
+      <button type="button" class="primary" id="btn-save">Сохранить</button>
+    </div>
+    <p class="form-msg" id="form-msg" hidden></p>
+  </div>
+</div>
+
+<!-- Истории -->
+<div id="stories" class="overlay" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="stories-title">
+    <h2 id="stories-title">Истории</h2>
+    <p class="hint">У каждой истории свой сюжет и своя переписка. Летопись о тебе и книга мира общие.</p>
+    <div id="story-list" class="list"></div>
+    <div class="row new-row">
+      <input id="new-story" type="text" placeholder="Название новой истории, например «Запретный свиток»">
+      <button type="button" class="primary small" id="btn-newstory">Начать</button>
+    </div>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="stories-close">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<!-- Книга мира -->
+<div id="world" class="overlay" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="world-title">
+    <h2 id="world-title">Книга мира</h2>
+    <p class="hint">Места, персонажи, правила рунной магии. Кайрен держится этого канона. Запись попадает в разговор, когда в последних сообщениях встречается её название или одно из ключевых слов, а записи с галочкой «всегда» учитываются постоянно.</p>
+    <div id="world-list" class="list"></div>
+    <button type="button" class="ghost small" id="btn-addworld">+ Новая запись</button>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="world-close">Закрыть</button>
+      <button type="button" class="primary" id="world-save">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Подтверждение -->
+<div id="confirm" class="overlay" hidden>
+  <div class="panel small-panel" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Точно?</h2>
+    <p id="confirm-text"></p>
+    <label class="check" id="confirm-check-box" hidden><input id="confirm-check" type="checkbox"> <span id="confirm-check-text"></span></label>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="confirm-no">Отмена</button>
+      <button type="button" class="primary danger-fill" id="confirm-yes">Да</button>
+    </div>
+  </div>
+</div>
+
+<!-- Просмотр картинки -->
+<div id="viewer" class="overlay viewer" hidden>
+  <img id="viewer-img" alt="">
+  <a id="viewer-save" class="ghost small" download="kairen.png">Сохранить картинку</a>
+</div>
+
+<script src="character.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

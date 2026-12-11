@@ -1,0 +1,1353 @@
+/* Чат с Кайреном. Без сборки и сервера: браузер -> ProxyAPI / OpenRouter / любой OpenAI-совместимый сервис напрямую. */
+(function () {
+  "use strict";
+  var K = window.KAIREN;
+  var LS = {
+    key: "kairen.apiKey", model: "kairen.model", notes: "kairen.notes", temp: "kairen.temp", hist: "kairen.histLimit",
+    provider: "kairen.provider", url: "kairen.url", vision: "kairen.visionModel", imgModel: "kairen.imageModel",
+    memory: "kairen.memory", looks: "kairen.looks",
+    voice: "kairen.voice", autoVoice: "kairen.autoVoice", rate: "kairen.rate", micSend: "kairen.micSend",
+    volume: "kairen.volume", soundOn: "kairen.soundOn",
+    stories: "kairen.stories", current: "kairen.currentStory", world: "kairen.world",
+    spend: "kairen.spend", balance: "kairen.balance", dayLimit: "kairen.dayLimit",
+    autoBackup: "kairen.autoBackup", lastBackup: "kairen.lastBackup",
+    // старые ключи (до историй)
+    persona: "kairen.persona", userName: "kairen.userName",
+    syncToken: "kairen.sync.token", syncRepo: "kairen.sync.repo", syncOwner: "kairen.sync.owner",
+    // старые ключи (до историй)
+    oldHistory: "kairen.history", oldMemIdx: "kairen.memIdx"
+  };
+  var URLS = {
+    openrouter: "https://openrouter.ai/api/v1/chat/completions",
+    proxyapi: "https://api.proxyapi.ru/v1/chat/completions"
+  };
+  var DEFAULT_VISION = "deepseek/deepseek-v4.1-flash";
+  var DEFAULT_IMAGE = "openai/gpt-image-1-mini";
+  var MAX_STORED = 600;
+  var SUMMARY_MIN = 16, SUMMARY_MAX = 80;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var chatEl = $("chat"), inputEl = $("input"), sendBtn = $("btn-send"), statusEl = $("status"), bannerEl = $("banner");
+  var state = { history: [], busy: false, abort: null, summarizing: false, attach: null, story: null };
+
+  /* ================= хранилище ================= */
+  function lsGet(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+  function lsSet(k, v) {
+    try { if (localStorage.getItem(k) === v) return true; localStorage.setItem(k, v); markDirty(k); return true; } catch (e) { return false; }
+  }
+  function lsDel(k) { try { if (localStorage.getItem(k) === null) return; localStorage.removeItem(k); markDirty(k); } catch (e) {} }
+  function jget(k, d) { try { var v = JSON.parse(lsGet(k, "null")); return v === null ? d : v; } catch (e) { return d; } }
+  function jset(k, v) { return lsSet(k, JSON.stringify(v)); }
+
+  function getSettings() {
+    var rate = parseFloat(lsGet(LS.rate, "1")), vol = parseFloat(lsGet(LS.volume, "0.5")), lim = parseFloat(lsGet(LS.dayLimit, "0"));
+    return {
+      provider: lsGet(LS.provider, "proxyapi"),
+      url: lsGet(LS.url, ""),
+      key: lsGet(LS.key, ""),
+      model: lsGet(LS.model, K.defaultModel) || K.defaultModel,
+      vision: lsGet(LS.vision, DEFAULT_VISION) || DEFAULT_VISION,
+      imgModel: lsGet(LS.imgModel, DEFAULT_IMAGE) || DEFAULT_IMAGE,
+      notes: lsGet(LS.notes, ""),
+      looks: lsGet(LS.looks, ""),
+      temp: parseFloat(lsGet(LS.temp, "0.9")),
+      hist: parseInt(lsGet(LS.hist, "40"), 10) || 40,
+      voice: lsGet(LS.voice, ""),
+      autoVoice: lsGet(LS.autoVoice, "0") === "1",
+      micSend: lsGet(LS.micSend, "0") === "1",
+      rate: isNaN(rate) ? 1 : rate,
+      volume: isNaN(vol) ? 0.5 : vol,
+      dayLimit: isNaN(lim) ? 0 : lim,
+      autoBackup: lsGet(LS.autoBackup, (syncOn() || /iPhone|iPad|Android/i.test(navigator.userAgent)) ? "0" : "1") === "1"
+    };
+  }
+
+  /* ---------- медиа (фото и рисунки) в IndexedDB ---------- */
+  var dbP = null;
+  function db() {
+    if (dbP) return dbP;
+    dbP = new Promise(function (res, rej) {
+      if (!window.indexedDB) return rej(new Error("no idb"));
+      var r = indexedDB.open("kairen", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("media", { keyPath: "id" }); };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+    return dbP;
+  }
+  function idb(mode, fn) {
+    return db().then(function (d) {
+      return new Promise(function (res, rej) {
+        var tx = d.transaction("media", mode), st = tx.objectStore("media"), out = fn(st);
+        tx.oncomplete = function () { res(out && out.result !== undefined ? out.result : out); };
+        tx.onerror = function () { rej(tx.error); };
+      });
+    });
+  }
+  var mediaCache = {};
+  function mediaPutLocal(id, data) { mediaCache[id] = data; return idb("readwrite", function (s) { s.put({ id: id, data: data }); }); }
+  function mediaPut(id, data) { return mediaPutLocal(id, data).then(function () { queueMediaUpload(id); }); }
+  function mediaGet(id) {
+    if (mediaCache[id]) return Promise.resolve(mediaCache[id]);
+    return idb("readonly", function (s) { return s.get(id); }).then(function (r) { var d = r && r.data; if (d) mediaCache[id] = d; return d || null; })
+      .catch(function () { return null; })
+      .then(function (d) {
+        if (d || !syncOn()) return d;
+        // нет на этом устройстве — берём из общей копии
+        return ghGetFile("media/" + id + ".jpg").then(function (f) {
+          if (!f) return null;
+          var data = "data:image/jpeg;base64," + f.b64;
+          return mediaPutLocal(id, data).then(function () { return data; });
+        }).catch(function () { return null; });
+      });
+  }
+  function mediaAll() { return idb("readonly", function (s) { return s.getAll(); }).catch(function () { return []; }); }
+  function mediaClear() { mediaCache = {}; return idb("readwrite", function (s) { s.clear(); }).catch(function () {}); }
+  function newId(p) { return (p || "m") + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+  /* ================= синхронизация через закрытый GitHub-репозиторий ================= */
+  // Всё общее (истории, летопись, книга мира, характер, настройки разговора) лежит в state.json,
+  // фото и рисунки — в media/<id>.jpg. Ключ ProxyAPI, токен и настройки голоса остаются на устройстве.
+  var LOCAL_ONLY = ["kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.micSend", "kairen.volume", "kairen.soundOn",
+    "kairen.autoBackup", "kairen.lastBackup", "kairen.balance", "kairen.balanceOk", "kairen.deviceId", "kairen.spend"];
+  var sync = { applying: false, timer: null, pushing: false, pulling: false, again: false, lastPull: 0, status: "", poll: null };
+  function syncable(k) { return k && k.indexOf("kairen.") === 0 && k.indexOf("kairen.sync.") !== 0 && LOCAL_ONLY.indexOf(k) < 0; }
+  function deviceId() {
+    var d = null; try { d = localStorage.getItem("kairen.deviceId"); } catch (e) {}
+    if (!d) { d = "d" + Math.random().toString(36).slice(2, 9); try { localStorage.setItem("kairen.deviceId", d); } catch (e) {} }
+    return d;
+  }
+  function syncOn() { try { return !!(localStorage.getItem(LS.syncToken) && localStorage.getItem(LS.syncOwner) && localStorage.getItem(LS.syncRepo)); } catch (e) { return false; } }
+  function getDirty() { try { return JSON.parse(localStorage.getItem("kairen.sync.dirty") || "[]"); } catch (e) { return []; } }
+  function setDirty(a) { try { localStorage.setItem("kairen.sync.dirty", JSON.stringify(a)); } catch (e) {} }
+  function markDirty(k) {
+    if (sync.applying || !syncable(k)) return;
+    var d = getDirty(); if (d.indexOf(k) < 0) { d.push(k); setDirty(d); }
+    schedulePush();
+  }
+  function schedulePush() { if (!syncOn()) return; clearTimeout(sync.timer); sync.timer = setTimeout(syncNow, 2500); }
+
+  // base64 <-> UTF-8 без потерь на больших строках
+  function b64encode(str) {
+    var bytes = new TextEncoder().encode(str), bin = "", CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(bin);
+  }
+  function b64decode(b64) {
+    var bin = atob(String(b64).replace(/\s/g, "")), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function ghHeaders(token, raw) {
+    return { "Authorization": "Bearer " + (token || lsGet(LS.syncToken, "")), "Accept": raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  }
+  function ghUrl(path) { return "https://api.github.com/repos/" + encodeURIComponent(lsGet(LS.syncOwner, "")) + "/" + encodeURIComponent(lsGet(LS.syncRepo, "")) + "/contents/" + path; }
+  function ghGetFile(path) {
+    return fetch(ghUrl(path) + "?t=" + Date.now(), { headers: ghHeaders(), cache: "no-store" }).then(function (r) {
+      if (r.status === 404) return null;
+      if (!r.ok) throw { gh: r.status };
+      return r.json().then(function (j) {
+        if (j.content && j.encoding === "base64") return { sha: j.sha, b64: j.content.replace(/\s/g, "") };
+        // файл больше 1 МБ: содержимое берём отдельным запросом
+        return fetch(ghUrl(path) + "?t=" + Date.now(), { headers: ghHeaders(null, true), cache: "no-store" }).then(function (r2) {
+          if (!r2.ok) throw { gh: r2.status };
+          return r2.arrayBuffer();
+        }).then(function (buf) {
+          var bytes = new Uint8Array(buf), bin = "", CH = 0x8000;
+          for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+          return { sha: j.sha, b64: btoa(bin) };
+        });
+      });
+    });
+  }
+  function ghPutFile(path, b64, sha, message) {
+    var body = { message: message || "Кайрен: обновление", content: b64 };
+    if (sha) body.sha = sha;
+    return fetch(ghUrl(path), { method: "PUT", headers: Object.assign({ "Content-Type": "application/json" }, ghHeaders()), body: JSON.stringify(body) }).then(function (r) {
+      if (r.status === 409 || r.status === 422) throw { conflict: true };
+      if (!r.ok) throw { gh: r.status };
+      return r.json();
+    }).then(function (j) { return j.content && j.content.sha; });
+  }
+
+  function syncableKeys() {
+    var out = [];
+    for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (syncable(k)) out.push(k); }
+    return out;
+  }
+  function snapshot() { var d = {}; syncableKeys().forEach(function (k) { d[k] = localStorage.getItem(k); }); return d; }
+  function mergeHistory(localStr, remoteStr) {
+    var a = [], b = [];
+    try { a = JSON.parse(localStr) || []; } catch (e) {}
+    try { b = JSON.parse(remoteStr) || []; } catch (e) {}
+    var map = {}, keyOf = function (m) { return (m.ts || 0) + "|" + m.role + "|" + (m.kind || ""); };
+    b.forEach(function (m) { map[keyOf(m)] = m; });
+    a.forEach(function (m) { map[keyOf(m)] = m; });
+    return JSON.stringify(Object.keys(map).map(function (k) { return map[k]; }).sort(function (x, y) { return (x.ts || 0) - (y.ts || 0); }));
+  }
+  // применить удалённое состояние; локальные несинхронизированные изменения имеют приоритет
+  function mergeStories(localStr, remoteStr, first) {
+    var a = [], b = [];
+    try { a = JSON.parse(localStr) || []; } catch (e) {}
+    try { b = JSON.parse(remoteStr) || []; } catch (e) {}
+    var ids = {}; b.forEach(function (x) { ids[x.id] = 1; });
+    // локальные истории, которых нет в общей копии, добавляем (кроме пустой «Первой истории» нового устройства)
+    a.forEach(function (x) { if (!ids[x.id] && (!first || jget("kairen.history." + x.id, []).length > 1)) b.push(x); });
+    return JSON.stringify(b);
+  }
+  function applyRemote(remote, hadSyncedBefore) {
+    var first = !hadSyncedBefore;
+    var dirty = getDirty(), changed = false;
+    sync.applying = true;
+    try {
+      Object.keys(remote).forEach(function (k) {
+        if (!syncable(k)) return;
+        var cur = localStorage.getItem(k);
+        if (dirty.indexOf(k) >= 0 && cur !== null && cur !== remote[k]) {
+          var merged = null;
+          if (/^kairen\.history\./.test(k)) {
+            // при первом подключении нового устройства его пустая история (одно приветствие) не нужна
+            merged = (first && (jget(k, []).length <= 1)) ? remote[k] : mergeHistory(cur, remote[k]);
+          } else if (k === LS.stories) {
+            merged = mergeStories(cur, remote[k], first);
+          } else if (first) {
+            merged = remote[k];                                  // первое подключение: общая копия главнее
+          }
+          if (merged !== null && merged !== cur) { localStorage.setItem(k, merged); changed = true; }
+          return;
+        }
+        if (cur !== remote[k]) { localStorage.setItem(k, remote[k]); changed = true; }
+      });
+      if (hadSyncedBefore) syncableKeys().forEach(function (k) {
+        if (!(k in remote) && dirty.indexOf(k) < 0) { localStorage.removeItem(k); changed = true; }
+      });
+    } finally { sync.applying = false; }
+    return changed;
+  }
+  function setSyncStatus(t) { sync.status = t; var el = $("sync-status"); if (el) el.textContent = t; }
+  function syncNow() {
+    if (!syncOn()) return Promise.resolve();
+    if (sync.pushing || sync.pulling) { sync.again = true; return Promise.resolve(); }
+    sync.pulling = true;
+    var lastSha = lsGet("kairen.sync.sha", "");
+    return ghGetFile("state.json").then(function (f) {
+      sync.lastPull = Date.now();
+      var uiChanged = false;
+      if (f && f.sha !== lastSha) {
+        var remote = {};
+        try { remote = JSON.parse(b64decode(f.b64)).data || {}; } catch (e) { remote = {}; }
+        if (state.busy) { sync.again = true; return; }        // идёт ответ — применим чуть позже
+        uiChanged = applyRemote(remote, !!lastSha);
+        try { localStorage.setItem("kairen.sync.sha", f.sha); } catch (e) {}
+        lastSha = f.sha;
+      }
+      if (uiChanged) reloadFromStorage();
+      var dirty = getDirty();
+      if (!dirty.length && f) return;
+      sync.pulling = false; sync.pushing = true;
+      var snap = snapshot(), sent = dirty.slice();
+      var payload = JSON.stringify({ app: "kairen", version: 4, updated: new Date().toISOString(), device: deviceId(), data: snap });
+      return ghPutFile("state.json", b64encode(payload), f ? lastSha : null, "Кайрен: " + new Date().toLocaleString("ru-RU")).then(function (sha) {
+        try { localStorage.setItem("kairen.sync.sha", sha); } catch (e) {}
+        setDirty(getDirty().filter(function (k) { return sent.indexOf(k) < 0; }));
+      }).catch(function (e) { if (e && e.conflict) sync.again = true; else throw e; });
+    }).then(function () {
+      setSyncStatus("Синхронизировано в " + fmtTime(Date.now()) + ".");
+      return flushMediaUploads();
+    }).catch(function (e) {
+      var code = e && e.gh;
+      setSyncStatus(code === 401 ? "Токен GitHub не подошёл или истёк. Создай новый и вставь в настройках." :
+        code === 404 ? "Репозиторий не найден. Проверь название и что у токена есть к нему доступ." :
+        code === 403 ? "GitHub отклонил запрос: у токена нет права «Contents: Read and write» или превышен лимит." :
+        "Не получилось синхронизироваться (нет связи с GitHub). Изменения сохранены здесь и уйдут позже.");
+    }).then(function () {
+      sync.pulling = false; sync.pushing = false;
+      if (sync.again) { sync.again = false; setTimeout(syncNow, 1500); }
+    });
+  }
+  function queueMediaUpload(id) {
+    if (!syncOn()) return;
+    var q = jget("kairen.sync.mediaQueue", []); if (q.indexOf(id) < 0) q.push(id);
+    try { localStorage.setItem("kairen.sync.mediaQueue", JSON.stringify(q)); } catch (e) {}
+    schedulePush();
+  }
+  function flushMediaUploads() {
+    var q = jget("kairen.sync.mediaQueue", []);
+    if (!q.length) return Promise.resolve();
+    return q.reduce(function (p, id) {
+      return p.then(function () {
+        return idb("readonly", function (s) { return s.get(id); }).then(function (r) {
+          var d = r && r.data;
+          var done = function () { var cur = jget("kairen.sync.mediaQueue", []).filter(function (x) { return x !== id; }); try { localStorage.setItem("kairen.sync.mediaQueue", JSON.stringify(cur)); } catch (e) {} };
+          if (!d) { done(); return; }
+          return ghPutFile("media/" + id + ".jpg", d.split(",")[1], null, "Кайрен: картинка").then(done).catch(function (e) { if (e && e.conflict) done(); else throw e; });
+        });
+      });
+    }, Promise.resolve()).catch(function () {});
+  }
+  function connectSync(token, repo) {
+    return fetch("https://api.github.com/user", { headers: ghHeaders(token) }).then(function (r) {
+      if (r.status === 401) throw new Error("Токен не подошёл: проверь, что скопировала его целиком.");
+      if (!r.ok) throw new Error("GitHub не ответил (" + r.status + "). Попробуй ещё раз.");
+      return r.json();
+    }).then(function (u) {
+      return fetch("https://api.github.com/repos/" + u.login + "/" + repo, { headers: ghHeaders(token) }).then(function (r) {
+        if (r.status === 404) throw new Error("У токена нет доступа к репозиторию " + u.login + "/" + repo + ". Проверь название и что репозиторий выбран при создании токена.");
+        if (!r.ok) throw new Error("GitHub не ответил (" + r.status + ").");
+        return r.json();
+      }).then(function (rp) {
+        if (!rp.private) throw new Error("Репозиторий " + rp.full_name + " открытый. Для переписки нужен закрытый (Private), иначе её сможет прочитать кто угодно.");
+        sync.applying = true;
+        try {
+          localStorage.setItem(LS.syncToken, token); localStorage.setItem(LS.syncRepo, repo); localStorage.setItem(LS.syncOwner, u.login);
+          localStorage.removeItem("kairen.sync.sha");
+          // всё, что есть на этом устройстве, считаем новым: при первой синхронизации оно сольётся с общей копией
+          setDirty(syncableKeys());
+        } finally { sync.applying = false; }
+        // фото и рисунки этого устройства тоже отправим
+        return mediaAll().then(function (all) {
+          try { localStorage.setItem("kairen.sync.mediaQueue", JSON.stringify(all.map(function (m) { return m.id; }))); } catch (e) {}
+          return u.login + "/" + repo;
+        });
+      });
+    });
+  }
+  function disconnectSync() {
+    ["kairen.sync.token", "kairen.sync.repo", "kairen.sync.owner", "kairen.sync.sha", "kairen.sync.dirty", "kairen.sync.mediaQueue"].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+    setSyncStatus("Синхронизация выключена.");
+  }
+  function startSyncLoop() {
+    clearInterval(sync.poll);
+    if (!syncOn()) return;
+    syncNow();
+    sync.poll = setInterval(function () { if (!document.hidden) syncNow(); }, 45000);
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && syncOn() && Date.now() - sync.lastPull > 8000) syncNow(); });
+  window.addEventListener("focus", function () { if (syncOn() && Date.now() - sync.lastPull > 8000) syncNow(); });
+  function reloadFromStorage() {
+    if (state.busy) return;
+    var cur = lsGet(LS.current, "");
+    if (!getStories().some(function (x) { return x.id === cur; })) cur = (getStories()[0] || {}).id;
+    if (!cur) return;
+    state.story = cur;
+    loadHistory();
+    renderAll();
+  }
+
+  /* ---------- истории ---------- */
+  function storyKey(kind, id) { return "kairen." + kind + "." + (id || state.story); }
+  function getStories() { return jget(LS.stories, []); }
+  function setStories(a) { jset(LS.stories, a); }
+  function currentStory() { var id = state.story; return getStories().filter(function (s) { return s.id === id; })[0] || null; }
+  function migrate() {
+    var st = getStories();
+    if (st.length) return;
+    var id = "s1";
+    var old = lsGet(LS.oldHistory, null);
+    if (old !== null) { lsSet(storyKey("history", id), old); lsDel(LS.oldHistory); }
+    var oi = lsGet(LS.oldMemIdx, null);
+    if (oi !== null) { lsSet(storyKey("memIdx", id), oi); lsDel(LS.oldMemIdx); }
+    setStories([{ id: id, name: "Первая история", created: Date.now() }]);
+    lsSet(LS.current, id);
+  }
+  function getMemIdx() { var n = parseInt(lsGet(storyKey("memIdx"), "0"), 10); return isNaN(n) ? 0 : n; }
+  function setMemIdx(n) { lsSet(storyKey("memIdx"), String(Math.max(0, n))); }
+  function getPlot() { return lsGet(storyKey("plot"), ""); }
+  function getMemory() { return lsGet(LS.memory, ""); }
+  function getPersona() { return lsGet(LS.persona, "") || K.systemPrompt; }
+  function userName() { return lsGet(LS.userName, "") || K.userName || "Собеседница"; }
+
+  function loadHistory() {
+    var h = jget(storyKey("history"), []);
+    state.history = Array.isArray(h) ? h : [];
+  }
+  function saveHistory() {
+    if (state.history.length > MAX_STORED) {
+      var removed = state.history.length - MAX_STORED;
+      state.history = state.history.slice(-MAX_STORED);
+      setMemIdx(getMemIdx() - removed);
+    }
+    if (!jset(storyKey("history"), state.history)) showError("Не хватает места для сохранения переписки. Сохрани резервную копию и начни новую историю.", false);
+  }
+
+  /* ================= куда слать запросы ================= */
+  function isOR(s) { return s.provider === "openrouter"; }
+  function isCustom(s) { return s.provider === "custom"; }
+  function isProxy(s) { return s.provider === "proxyapi"; }
+  function endpoint(s) {
+    if (isCustom(s)) {
+      var u = (s.url || "").trim().replace(/\/+$/, "");
+      if (!/\/chat\/completions$/.test(u)) u += "/chat/completions";
+      return u;
+    }
+    return URLS[s.provider] || URLS.proxyapi;
+  }
+  function imagesEndpoint(s) { return endpoint(s).replace(/\/chat\/completions$/, "/images/generations"); }
+  function headers(s) {
+    var h = { "Content-Type": "application/json" };
+    if (s.key) h["Authorization"] = "Bearer " + s.key;
+    if (isOR(s)) { h["HTTP-Referer"] = "https://kairen.local"; h["X-Title"] = "Kairen"; }
+    return h;
+  }
+  function readyToTalk(s) { return isCustom(s) ? !!(s.url && s.url.trim()) : !!s.key; }
+  function serviceName(s) { return isOR(s) ? "OpenRouter" : isCustom(s) ? "сервис" : "ProxyAPI"; }
+
+  /* ================= отрисовка ================= */
+  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function renderText(text) {
+    var out = "", em = false, strong = false, last = 0, re = /\*\*|\*/g, m;
+    text = esc(text || "");
+    while ((m = re.exec(text))) {
+      out += text.slice(last, m.index).replace(/\n/g, "<br>");
+      last = m.index + m[0].length;
+      if (m[0] === "**") { out += strong ? "</strong>" : "<strong>"; strong = !strong; }
+      else { out += em ? "</em>" : "<em>"; em = !em; }
+    }
+    out += text.slice(last).replace(/\n/g, "<br>");
+    if (strong) out += "</strong>";
+    if (em) out += "</em>";
+    return out;
+  }
+  function fmtTime(ts) { var d = new Date(ts || Date.now()); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+  function nearBottom() { return chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 80; }
+  function scrollDown(force) {
+    if (force || nearBottom()) { chatEl.style.scrollBehavior = "auto"; chatEl.scrollTop = chatEl.scrollHeight; chatEl.style.scrollBehavior = ""; }
+  }
+
+  var ICONS = {
+    speak: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+    regen: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+    del: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>'
+  };
+  function actBtn(kind, title, fn) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "act act-" + kind; b.title = title; b.setAttribute("aria-label", title);
+    b.innerHTML = ICONS[kind];
+    b.addEventListener("click", function (e) { e.stopPropagation(); fn(b); });
+    return b;
+  }
+  function isArt(m) { return m && m.kind === "art"; }
+  function lastTalkIdx() { for (var i = state.history.length - 1; i >= 0; i--) if (!isArt(state.history[i])) return i; return -1; }
+
+  function mediaInto(el, id) {
+    var img = document.createElement("img");
+    img.className = "media"; img.alt = "";
+    el.appendChild(img);
+    mediaGet(id).then(function (d) {
+      if (d) { img.src = d; img.onclick = function () { openViewer(d); }; }
+      else { img.replaceWith(Object.assign(document.createElement("span"), { className: "media-gone", textContent: "[картинка не сохранилась]" })); }
+    });
+  }
+
+  function addMessage(m, idx, anim) {
+    var role = m.role;
+    var wrap = document.createElement("div");
+    wrap.className = "msg " + (role === "user" ? "me" : "him") + (isArt(m) ? " art" : "");
+    if (anim === false) wrap.style.animation = "none";
+    var b = document.createElement("div");
+    b.className = "bubble";
+    if (m.media) mediaInto(b, m.media);
+    if (m.content) { var t0 = document.createElement("div"); t0.className = "txt"; t0.innerHTML = renderText(m.content); b.appendChild(t0); }
+    var foot = document.createElement("div");
+    foot.className = "foot";
+    var t = document.createElement("span"); t.className = "time"; t.textContent = fmtTime(m.ts);
+    foot.appendChild(t);
+    if (typeof idx === "number") {
+      var acts = document.createElement("span"); acts.className = "acts";
+      var last = idx === state.history.length - 1;
+      if (role === "assistant" && !isArt(m)) {
+        acts.appendChild(actBtn("speak", "Прочитать вслух", function (btn) { toggleSpeak(state.history[idx].content, btn); }));
+        if (idx === lastTalkIdx() && idx > 0 && last) acts.appendChild(actBtn("regen", "Другой ответ", regenerate));
+      }
+      if (!isArt(m)) acts.appendChild(actBtn("edit", role === "user" ? "Изменить и отправить заново" : "Поправить его ответ", function () { startEdit(idx, wrap, b); }));
+      if (idx > 0) acts.appendChild(actBtn("del", isArt(m) ? "Удалить рисунок" : "Удалить отсюда и всё ниже", function () { isArt(m) ? removeOne(idx) : cutFrom(idx); }));
+      if (last) wrap.classList.add("last");
+      foot.appendChild(acts);
+    }
+    wrap.appendChild(b); wrap.appendChild(foot);
+    chatEl.appendChild(wrap);
+    return { wrap: wrap, bubble: b };
+  }
+  var typingEl = null;
+  function renderAll() {
+    chatEl.innerHTML = ""; typingEl = null;
+    state.history.forEach(function (m, i) { addMessage(m, i, false); });
+    scrollDown(true);
+    var st = currentStory();
+    $("story-name").textContent = st ? " · " + st.name : "";
+  }
+  function showTyping(on, label) {
+    if (on && !typingEl) {
+      typingEl = document.createElement("div");
+      typingEl.className = "msg him"; typingEl.id = "typing";
+      typingEl.innerHTML = '<div class="bubble typing-bubble"><i></i><i></i><i></i></div>';
+      chatEl.appendChild(typingEl); scrollDown(true);
+    } else if (!on && typingEl) { typingEl.remove(); typingEl = null; }
+    statusEl.textContent = on ? (label || "пишет…") : "хранитель рун";
+    statusEl.classList.toggle("typing", on);
+  }
+  function setBusy(b) {
+    state.busy = b; sendBtn.classList.toggle("busy", b); sendBtn.title = b ? "Остановить" : "Отправить";
+    document.body.classList.toggle("busy", b);
+  }
+
+  /* ================= правка, «другой ответ», удаление ================= */
+  function regenerate() {
+    if (state.busy) return;
+    var n = state.history.length;
+    if (n < 2 || state.history[n - 1].role !== "assistant" || isArt(state.history[n - 1])) return;
+    stopSpeak();
+    state.history.pop();
+    if (getMemIdx() > state.history.length) setMemIdx(state.history.length);
+    saveHistory(); renderAll(); requestReply();
+  }
+  function cutFrom(idx) {
+    if (state.busy) return;
+    stopSpeak();
+    state.history = state.history.slice(0, idx);
+    if (getMemIdx() > idx) setMemIdx(idx);
+    saveHistory(); renderAll(); inputEl.focus();
+  }
+  function removeOne(idx) {
+    if (state.busy) return;
+    state.history.splice(idx, 1);
+    if (getMemIdx() > idx) setMemIdx(getMemIdx() - 1);
+    saveHistory(); renderAll();
+  }
+  function startEdit(idx, wrap, bubble) {
+    if (state.busy || wrap.classList.contains("editing")) return;
+    var m = state.history[idx];
+    wrap.classList.add("editing");
+    var box = document.createElement("div"); box.className = "edit-box";
+    var ta = document.createElement("textarea"); ta.value = m.content || "";
+    var row = document.createElement("div"); row.className = "edit-row";
+    var cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "ghost small"; cancel.textContent = "Отмена";
+    var ok = document.createElement("button"); ok.type = "button"; ok.className = "primary small";
+    ok.textContent = m.role === "user" ? "Отправить заново" : "Сохранить";
+    row.appendChild(cancel); row.appendChild(ok); box.appendChild(ta); box.appendChild(row);
+    bubble.replaceWith(box);
+    var fit = function () { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 300) + "px"; };
+    ta.addEventListener("input", fit); fit(); ta.focus();
+    cancel.onclick = function () { renderAll(); };
+    function apply() {
+      var text = ta.value.replace(/\s+$/, "");
+      if (!text.trim() && !m.media) return;
+      if (m.role === "user") {
+        stopSpeak();
+        state.history = state.history.slice(0, idx);
+        var nm = { role: "user", content: text, ts: m.ts || Date.now() };
+        if (m.media) nm.media = m.media;
+        state.history.push(nm);
+        if (getMemIdx() > idx) setMemIdx(idx);
+        saveHistory(); renderAll(); requestReply();
+      } else {
+        state.history[idx] = Object.assign({}, m, { content: text });
+        saveHistory(); renderAll();
+      }
+    }
+    ok.onclick = apply;
+    ta.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); apply(); }
+      if (e.key === "Escape") { e.preventDefault(); renderAll(); }
+    });
+  }
+
+  /* ================= ошибки ================= */
+  function friendlyError(status, body, err, s) {
+    s = s || getSettings();
+    var who = serviceName(s), msg = "";
+    try { msg = (body && body.error && (body.error.message || body.error)) || ""; if (typeof msg !== "string") msg = JSON.stringify(msg); } catch (e) {}
+    if (err) return isCustom(s) ? "Не получилось связаться с сервисом по адресу из настроек. Проверь адрес и что сервис (или LM Studio / Ollama) запущен." : "Нет связи с " + who + ". Проверь интернет и попробуй ещё раз." + (isOR(s) ? " Из России OpenRouter с лета 2026 не работает, выбери в настройках ProxyAPI." : "");
+    if (status === 401) return "Ключ " + (isCustom(s) ? "" : who + " ") + "не подошёл. Проверь его в настройках.";
+    if (status === 402) return "На балансе " + who + " закончились деньги (или исчерпан бюджет ключа). Пополни его в личном кабинете.";
+    if (status === 403) return "Запрос отклонён: у ключа нет доступа к этой модели или сработала модерация." + (isOR(s) ? " Из России OpenRouter с лета 2026 не работает, выбери в настройках ProxyAPI." : " Попробуй другую модель в настройках.");
+    if (status === 404) return "Такой модели нет или она сейчас недоступна. Выбери другую в настройках" + (isCustom(s) ? " или проверь адрес сервиса." : ".");
+    if (status === 408 || status === 504) return who + " слишком долго не отвечал. Попробуй ещё раз.";
+    if (status === 429) return "Слишком много запросов подряд. Подожди минутку и повтори.";
+    if (status >= 500) return "У " + who + " сейчас сбой. Попробуй чуть позже или смени модель.";
+    return "Не получилось" + (msg ? " (" + msg + ")" : "") + ". Попробуй ещё раз.";
+  }
+  function showError(text, canRetry, extra) {
+    bannerEl.hidden = false; bannerEl.innerHTML = "";
+    var sp = document.createElement("span"); sp.textContent = text; bannerEl.appendChild(sp);
+    if (extra) { var e = document.createElement("button"); e.textContent = extra.label; e.onclick = function () { hideError(); extra.fn(); }; bannerEl.appendChild(e); }
+    if (canRetry) { var b = document.createElement("button"); b.id = "btn-retry"; b.textContent = "Повторить"; b.onclick = function () { hideError(); requestReply(); }; bannerEl.appendChild(b); }
+    var x = document.createElement("button"); x.id = "btn-dismiss"; x.textContent = "Закрыть"; x.onclick = hideError; bannerEl.appendChild(x);
+  }
+  function hideError() { bannerEl.hidden = true; bannerEl.innerHTML = ""; }
+
+  /* ================= книга мира ================= */
+  function getWorld() { var w = jget(LS.world, []); return Array.isArray(w) ? w : []; }
+  function worldFor(recent) {
+    var hay = recent.toLowerCase();
+    return getWorld().filter(function (e) {
+      if (!e.text || !e.text.trim()) return false;
+      if (e.always) return true;
+      var keys = [e.title || ""].concat(String(e.keys || "").split(","));
+      // русские слова меняют окончания (башня / башню / башне), поэтому сравниваем по основе каждого слова
+      return keys.some(function (k) {
+        var words = k.trim().toLowerCase().split(/[\s\-]+/).filter(function (w) { return w.length >= 3; });
+        if (!words.length) return false;
+        return words.every(function (w) { var stem = w.length > 4 ? w.slice(0, -2) : w; return hay.indexOf(stem) >= 0; });
+      });
+    });
+  }
+
+  /* ================= запрос к модели ================= */
+  function buildSystemPrompt(s) {
+    var now = new Date();
+    var days = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+    var nm = userName();
+    var p = getPersona() + "\n\nТвою собеседницу зовут " + nm + ". Сейчас у неё " + days[now.getDay()] + ", " + fmtTime(now) + " (если поздно ночью, сам мягко заканчивай сцену).";
+    if (s.notes && s.notes.trim()) p += "\n\nЗаметки, которые " + nm + " написала о себе сама (учитывай их в разговоре):\n" + s.notes.trim();
+    var mem = getMemory().trim(), plot = getPlot().trim();
+    if (mem) p += "\n\nТвоя летопись о ней и о вас (это твоя память из прошлых разговоров, опирайся на неё, вспоминай детали к месту, но не пересказывай целиком):\n" + mem;
+    var st = currentStory();
+    if (st) p += "\n\nТекущая история: «" + st.name + "».";
+    if (plot) p += "\nЧто уже произошло в этой истории:\n" + plot;
+    var recent = state.history.slice(-6).map(function (m) { return m.content || ""; }).join("\n");
+    var w = worldFor(recent);
+    if (w.length) p += "\n\nКанон мира (держись его, не противоречь):\n" + w.map(function (e) { return "— " + (e.title ? e.title + ": " : "") + e.text.trim(); }).join("\n");
+    return p;
+  }
+  // асинхронно: последнее фото подставляется картинкой, более старые — пометкой
+  function buildMessages(s) {
+    var tail = state.history.slice(-s.hist).filter(function (m) { return !isArt(m); });
+    var lastUser = -1;
+    for (var i = tail.length - 1; i >= 0; i--) if (tail[i].role === "user") { lastUser = i; break; }
+    var withPhoto = lastUser >= 0 && tail[lastUser].media && lastUser === tail.length - 1;
+    var msgs = tail.map(function (m, i) {
+      var text = m.content || "";
+      if (m.media && !(withPhoto && i === lastUser)) text = (text ? text + "\n" : "") + "[" + userName() + " показывала тебе фото]";
+      return { role: m.role, content: text };
+    });
+    var sys = { role: "system", content: buildSystemPrompt(s) };
+    if (!withPhoto) return Promise.resolve({ messages: [sys].concat(msgs), vision: false });
+    return mediaGet(tail[lastUser].media).then(function (data) {
+      var text = tail[lastUser].content || "Смотри, что я тебе показываю.";
+      msgs[lastUser] = { role: "user", content: data ? [{ type: "text", text: text + "\n(К сообщению приложено фото — посмотри на него и отреагируй в образе.)" }, { type: "image_url", image_url: { url: data } }] : text };
+      return { messages: [sys].concat(msgs), vision: !!data };
+    });
+  }
+
+  function requestReply() {
+    var s = getSettings();
+    if (!readyToTalk(s)) { openSettings(true); return Promise.resolve(); }
+    stopSpeak(); stopMic();
+    setBusy(true); hideError(); showTyping(true);
+    var ctrl = new AbortController(); state.abort = ctrl;
+    var bubble = null, acc = "", saved = false;
+
+    function finish(ok) {
+      showTyping(false); setBusy(false); state.abort = null;
+      if (acc.trim() && !saved) { saved = true; state.history.push({ role: "assistant", content: acc, ts: Date.now() }); saveHistory(); }
+      renderAll(); inputEl.focus();
+      afterSpend();
+      if (ok && acc.trim()) {
+        if (s.autoVoice) speakText(acc, chatEl.querySelector(".msg.last .act-speak"));
+        maybeSummarize();
+        maybeAutoBackup();
+      }
+    }
+    function onDelta(d) {
+      if (!d) return;
+      if (!bubble) { showTyping(false); statusEl.textContent = "пишет…"; var m = addMessage({ role: "assistant", content: "", ts: Date.now() }); bubble = m.bubble; }
+      acc += d;
+      var stick = nearBottom();
+      bubble.innerHTML = '<div class="txt">' + renderText(acc) + "</div>";
+      if (stick) scrollDown(true);
+    }
+
+    return prefetchBalance(s).then(function () { return buildMessages(s); }).then(function (bm) {
+      if (bm.vision) statusEl.textContent = "смотрит на фото…";
+      return fetch(endpoint(s), {
+        method: "POST", signal: ctrl.signal, headers: headers(s),
+        body: JSON.stringify({ model: bm.vision ? s.vision : s.model, messages: bm.messages, stream: true, temperature: isNaN(s.temp) ? 0.9 : s.temp, max_tokens: 1200 })
+      });
+    }).then(function (res) {
+      if (!res.ok) return res.json().catch(function () { return null; }).then(function (body) { throw { http: res.status, body: body }; });
+      return readStream(res, onDelta);
+    }).then(function () {
+      if (!acc.trim()) throw { empty: true };
+      finish(true);
+    }).catch(function (e) {
+      var aborted = e && (e.name === "AbortError");
+      var had = acc.trim().length > 0;
+      finish(false);
+      if (aborted) return;
+      if (e && e.http) showError(friendlyError(e.http, e.body, null, s), !had);
+      else if (e && e.streamError) showError(friendlyError(e.streamError.code || 500, { error: e.streamError }, null, s), !had);
+      else if (e && e.empty) showError("Кайрен промолчал: модель вернула пустой ответ. Попробуй ещё раз или смени модель.", true);
+      else showError(friendlyError(0, null, e || true, s), !had);
+    });
+  }
+
+  function readStream(res, onDelta) {
+    var reader = res.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
+    function handleLine(line) {
+      line = line.replace(/\r$/, "");
+      if (!line || line.charAt(0) === ":") return false;
+      if (line.indexOf("data:") !== 0) return false;
+      var data = line.slice(5).trim();
+      if (data === "[DONE]") return true;
+      var j; try { j = JSON.parse(data); } catch (e) { return false; }
+      if (j.error) throw { streamError: j.error };
+      var ch = j.choices && j.choices[0];
+      if (ch) {
+        if (ch.delta && typeof ch.delta.content === "string") onDelta(ch.delta.content);
+        else if (ch.text) onDelta(ch.text);
+        if (ch.finish_reason === "error" && j.error) throw { streamError: j.error };
+      }
+      return false;
+    }
+    function pump() {
+      return reader.read().then(function (r) {
+        if (r.done) { buf += dec.decode(); if (buf) handleLine(buf); return; }
+        buf += dec.decode(r.value, { stream: true });
+        var idx, done = false;
+        while ((idx = buf.indexOf("\n")) >= 0) {
+          var line = buf.slice(0, idx); buf = buf.slice(idx + 1);
+          if (handleLine(line)) { done = true; break; }
+        }
+        if (done) { try { reader.cancel(); } catch (e) {} return; }
+        return pump();
+      });
+    }
+    return pump();
+  }
+
+  // одиночный запрос без потока (летопись, описание для рисунка)
+  function complete(s, prompt, maxTokens, temp) {
+    return fetch(endpoint(s), {
+      method: "POST", headers: headers(s),
+      body: JSON.stringify({ model: s.model, messages: [{ role: "user", content: prompt }], stream: false, temperature: temp == null ? 0.3 : temp, max_tokens: maxTokens || 900 })
+    }).then(function (res) {
+      if (!res.ok) return res.json().catch(function () { return null; }).then(function (body) { throw { http: res.status, body: body }; });
+      return res.json();
+    }).then(function (j) {
+      var t = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+      return typeof t === "string" ? t.trim() : "";
+    });
+  }
+
+  /* ================= долгая память: летопись и сюжет ================= */
+  function maybeSummarize() {
+    if (state.summarizing) return;
+    var s = getSettings();
+    if (!readyToTalk(s)) return;
+    var windowStart = state.history.length - s.hist, from = getMemIdx();
+    if (windowStart - from < SUMMARY_MIN) return;
+    var to = Math.min(windowStart, from + SUMMARY_MAX);
+    var storyId = state.story;
+    var transcript = state.history.slice(from, to).filter(function (m) { return !isArt(m); }).map(function (m) {
+      return (m.role === "user" ? userName() + ": " : "Кайрен: ") + (m.content || "") + (m.media ? " [фото]" : "");
+    }).join("\n\n");
+    var prompt =
+      "Ты ведёшь долгую память Кайрена Вэйла о разговорах с собеседницей по имени " + userName() + ". Ниже две текущие записи и новый отрывок переписки, который скоро забудется. " +
+      "Перепиши обе записи целиком, добавив из отрывка важное. Пиши по-русски, коротко, пунктами. Ничего не выдумывай, убирай устаревшее и повторы.\n\n" +
+      "Формат ответа строго такой:\n### О НЕЙ И НАС\n(факты, которые она рассказала о себе, своей жизни, людях рядом, вкусах и планах; как развиваются ваши отношения, договорённости, шутки, её просьбы к Кайрену; не длиннее 220 слов)\n" +
+      "### СЮЖЕТ\n(что произошло в этой истории, где остановились, незакрытые нити; не длиннее 180 слов)\n\n" +
+      "ТЕКУЩАЯ ЗАПИСЬ «О НЕЙ И НАС»:\n" + (getMemory().trim() || "(пусто)") + "\n\nТЕКУЩАЯ ЗАПИСЬ «СЮЖЕТ»:\n" + (getPlot().trim() || "(пусто)") +
+      "\n\nНОВЫЙ ОТРЫВОК:\n" + transcript;
+    state.summarizing = true;
+    complete(s, prompt, 1000, 0.3).then(function (text) {
+      if (!text || state.story !== storyId || getMemIdx() !== from) return;
+      var a = text.split(/###\s*СЮЖЕТ\s*/i);
+      var mem = a[0].replace(/###\s*О [^\n]*И НАС\s*/i, "").trim();
+      var plot = (a[1] || "").trim();
+      if (mem) lsSet(LS.memory, mem);
+      if (plot) lsSet(storyKey("plot"), plot);
+      setMemIdx(to);
+    }).catch(function () {}).then(function () { state.summarizing = false; afterSpend(); });
+  }
+
+  /* ================= расходы ================= */
+  function today() { var d = new Date(); return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
+  function spendKey() { return "kairen.spend." + deviceId(); }
+  function getSpend() {
+    var sp = jget(spendKey(), {}), t = today(), mo = t.slice(0, 7);
+    if (sp.day !== t) { sp.day = t; sp.dayRub = 0; }
+    if (sp.month !== mo) { sp.month = mo; sp.monthRub = 0; }
+    return sp;
+  }
+  function rub(n) { return (Math.round(n * 100) / 100).toFixed(2).replace(".", ",") + " ₽"; }
+  var balanceTimer = null;
+  function fetchBalance(s, count) {
+    s = s || getSettings();
+    if (!isProxy(s) || !s.key) return Promise.resolve(null);
+    return fetch("https://api.proxyapi.ru/proxyapi/balance", { headers: { "Authorization": "Bearer " + s.key } })
+      .then(function (r) { if (!r.ok) throw { http: r.status }; return r.json(); })
+      .then(function (j) {
+        var b = parseFloat(j && j.balance);
+        if (isNaN(b)) return null;
+        var prev = parseFloat(lsGet(LS.balance, "NaN"));
+        var sp = getSpend();
+        if (count !== false && !isNaN(prev) && prev > b) { sp.dayRub = (sp.dayRub || 0) + (prev - b); sp.monthRub = (sp.monthRub || 0) + (prev - b); }
+        if (count !== false) jset(spendKey(), sp);
+        lsSet(LS.balance, String(b));
+        lsSet("kairen.balanceOk", "1");
+        return b;
+      }).catch(function (e) { if (e && e.http === 403) lsSet("kairen.balanceOk", "0"); return null; });
+  }
+  function afterSpend() {
+    clearTimeout(balanceTimer);
+    balanceTimer = setTimeout(function () { fetchBalance().then(function () { if (!setEl.hidden) showSpend(); }); }, 1500);
+  }
+  // траты всех устройств: у каждого свой счётчик, складываем
+  function totalSpend() {
+    var t = today(), mo = t.slice(0, 7), out = { dayRub: 0, monthRub: 0 };
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (!k || k.indexOf("kairen.spend.") !== 0) continue;
+      var sp = jget(k, {});
+      if (sp.day === t) out.dayRub += sp.dayRub || 0;
+      if (sp.month === mo) out.monthRub += sp.monthRub || 0;
+    }
+    return out;
+  }
+  function prefetchBalance(s) {
+    if (!isProxy(s) || lsGet("kairen.balanceOk", "") === "0") return Promise.resolve();
+    return Promise.race([fetchBalance(s, false), new Promise(function (r) { setTimeout(r, 1200); })]);
+  }
+  function showSpend() {
+    var s = getSettings(), sp = totalSpend(), b = parseFloat(lsGet(LS.balance, "NaN"));
+    var line;
+    if (!isProxy(s)) line = "Учёт расходов работает только с ProxyAPI.";
+    else if (lsGet("kairen.balanceOk", "") === "0") line = "Баланс недоступен: включи у ключа разрешение «Запрос баланса».";
+    else line = (isNaN(b) ? "Баланс: —" : "Баланс: " + rub(b)) + " · сегодня: " + rub(sp.dayRub || 0) + " · за месяц: " + rub(sp.monthRub || 0);
+    $("spend-line").textContent = line;
+  }
+  function overLimit() {
+    var s = getSettings();
+    if (!isProxy(s) || !s.dayLimit) return false;
+    return totalSpend().dayRub >= s.dayLimit;
+  }
+  var limitOverride = "";
+
+  /* ================= голос: чтение ================= */
+  var synth = window.speechSynthesis || null, speakingBtn = null;
+  function ruVoices() {
+    if (!synth) return [];
+    var all = synth.getVoices(), ru = all.filter(function (v) { return /^ru/i.test(v.lang); });
+    return ru.length ? ru : all;
+  }
+  function pickVoice(name) {
+    var vs = ruVoices();
+    if (!vs.length) return null;
+    return vs.filter(function (v) { return v.name === name; })[0] ||
+      vs.filter(function (v) { return /Dmitry|Дмитрий/i.test(v.name); })[0] ||
+      vs.filter(function (v) { return /Natural|Online/i.test(v.name); })[0] || vs[0];
+  }
+  function speechChunks(text) {
+    var clean = String(text || "").replace(/\*[^*]*\*/g, " ").replace(/[*_#`~>]/g, "").replace(/\s+/g, " ").trim();
+    if (!clean) return [];
+    var parts = clean.match(/[^.!?…]+[.!?…]*["»)]*\s*/g) || [clean], out = [], cur = "";
+    parts.forEach(function (p) { if ((cur + p).length > 220 && cur) { out.push(cur.trim()); cur = ""; } cur += p; });
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function stopSpeak() { if (synth) synth.cancel(); if (speakingBtn) { speakingBtn.classList.remove("on"); speakingBtn = null; } }
+  function speakText(text, btn, opts) {
+    if (!synth) return;
+    stopSpeak();
+    var s = getSettings(), v = pickVoice(opts && opts.voice != null ? opts.voice : s.voice), chunks = speechChunks(text);
+    var rate = opts && opts.rate ? opts.rate : s.rate;
+    if (!chunks.length) return;
+    if (btn) { speakingBtn = btn; btn.classList.add("on"); }
+    chunks.forEach(function (c, i) {
+      var u = new SpeechSynthesisUtterance(c);
+      u.lang = (v && v.lang) || "ru-RU"; if (v) u.voice = v;
+      u.rate = rate; u.pitch = 0.9;
+      if (i === chunks.length - 1) u.onend = u.onerror = function () { if (btn && speakingBtn === btn) { btn.classList.remove("on"); speakingBtn = null; } };
+      synth.speak(u);
+    });
+  }
+  function toggleSpeak(text, btn) { if (btn && speakingBtn === btn) { stopSpeak(); return; } speakText(text, btn); }
+
+  /* ================= голос: микрофон ================= */
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null, micBtn = $("btn-mic"), micBase = "";
+  if (!SR) micBtn.hidden = true;
+  function stopMic() { if (rec) { try { rec.stop(); } catch (e) {} } }
+  function startMic() {
+    if (!SR || state.busy) return;
+    if (rec) { stopMic(); return; }
+    stopSpeak();
+    rec = new SR();
+    rec.lang = "ru-RU"; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    micBase = inputEl.value ? inputEl.value.replace(/\s+$/, "") + " " : "";
+    var finalText = "", sentErr = false;
+    micBtn.classList.add("on"); statusEl.textContent = "слушает…";
+    rec.onresult = function (e) {
+      var interim = "";
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+      }
+      inputEl.value = micBase + finalText + interim; autosize();
+    };
+    rec.onerror = function (e) {
+      sentErr = true;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") showError("Браузер не дал доступ к микрофону. Разреши его: значок замка или камеры в адресной строке окна, либо Параметры Windows → Конфиденциальность → Микрофон.", false);
+      else if (e.error === "no-speech") showError("Ничего не услышала. Нажми на микрофон и говори чуть громче.", false);
+      else if (e.error === "network") showError("Распознавание речи не работает без интернета.", false);
+      else if (e.error !== "aborted") showError("Микрофон не сработал (" + e.error + ").", false);
+    };
+    rec.onend = function () {
+      rec = null; micBtn.classList.remove("on"); if (!state.busy) statusEl.textContent = "хранитель рун";
+      inputEl.value = (micBase + finalText).replace(/\s+$/, ""); autosize(); inputEl.focus();
+      if (!sentErr && finalText.trim() && getSettings().micSend) send();
+    };
+    try { rec.start(); } catch (e) { rec = null; micBtn.classList.remove("on"); }
+  }
+  micBtn.addEventListener("click", startMic);
+
+  /* ================= фото ================= */
+  function resizeImage(src, max, quality) {
+    return new Promise(function (res, rej) {
+      var img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+        var c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+        var g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL("image/jpeg", quality || 0.85));
+      };
+      img.onerror = function () { rej(new Error("bad image")); };
+      img.src = src;
+    });
+  }
+  function readFile(f) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsDataURL(f); }); }
+  function setAttach(file) {
+    if (!file || !/^image\//.test(file.type)) return;
+    readFile(file).then(function (d) { return resizeImage(d, 1024, 0.85); }).then(function (small) {
+      state.attach = small; $("attach-img").src = small; $("attach-preview").hidden = false; inputEl.focus();
+    }).catch(function () { showError("Не получилось открыть эту картинку. Попробуй JPG или PNG.", false); });
+  }
+  function clearAttach() { state.attach = null; $("attach-preview").hidden = true; $("attach-img").removeAttribute("src"); $("file-photo").value = ""; }
+  $("btn-attach").addEventListener("click", function () { $("file-photo").click(); });
+  $("file-photo").addEventListener("change", function () { setAttach(this.files && this.files[0]); });
+  $("attach-remove").addEventListener("click", clearAttach);
+  inputEl.addEventListener("paste", function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) if (items[i].kind === "file" && /^image\//.test(items[i].type)) { e.preventDefault(); setAttach(items[i].getAsFile()); return; }
+  });
+  chatEl.addEventListener("dragover", function (e) { e.preventDefault(); });
+  chatEl.addEventListener("drop", function (e) { e.preventDefault(); var f = e.dataTransfer.files && e.dataTransfer.files[0]; setAttach(f); });
+
+  /* ================= рисунок сцены ================= */
+  function drawScene() {
+    var s = getSettings();
+    if (state.busy) return;
+    if (!readyToTalk(s)) { openSettings(true); return; }
+    if (isOR(s)) { showError("Рисунки работают через ProxyAPI или другой сервис с генерацией картинок. Выбери его в настройках.", false); return; }
+    var recent = state.history.slice(-8).filter(function (m) { return !isArt(m) && m.content; });
+    if (!recent.length) { showError("Пока нечего рисовать: сначала поговорите.", false); return; }
+    setBusy(true); hideError(); showTyping(true, "рисует сцену…");
+    var transcript = recent.map(function (m) { return (m.role === "user" ? userName() + ": " : "Кайрен: ") + m.content; }).join("\n");
+    var prompt =
+      "Составь описание картинки для нейросети-художника по последнему моменту этой ролевой сцены. Пиши по-английски, одним абзацем, 60–110 слов, только описание, без вступлений.\n" +
+      "Стиль: dark fantasy digital painting, painterly, cinematic candlelight, glowing blue runes, deep blue and violet palette, highly detailed.\n" +
+      "Кайрен: " + K.appearance + "\n" +
+      userName() + ": " + (s.looks.trim() || "молодая женщина, внешность не уточнена — покажи её со спины или в полуобороте, в тени") + "\n" +
+      "Покажи обстановку, позы, свет и настроение момента. Без текста и надписей на картинке. Без наготы и откровенных сцен: если момент интимный, передай его через взгляды, руки, близость и свет.\n\n" +
+      "Сцена:\n" + transcript;
+    var caption = "";
+    complete(s, prompt, 400, 0.7).then(function (p) {
+      if (!p) throw { empty: true };
+      caption = p;
+      return fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify({ model: s.imgModel, prompt: p, size: "1024x1024", n: 1 }) });
+    }).then(function (res) {
+      if (!res.ok) return res.json().catch(function () { return null; }).then(function (body) { throw { http: res.status, body: body }; });
+      return res.json();
+    }).then(function (j) {
+      var d = j && j.data && j.data[0];
+      if (!d) throw { empty: true };
+      if (d.b64_json) return "data:image/png;base64," + d.b64_json;
+      if (d.url) return fetch(d.url).then(function (r) { return r.blob(); }).then(function (b) { return readFile(b); });
+      throw { empty: true };
+    }).then(function (data) {
+      return resizeImage(data, 1024, 0.9);
+    }).then(function (jpg) {
+      var id = newId("art");
+      return mediaPut(id, jpg).then(function () {
+        state.history.push({ role: "assistant", kind: "art", media: id, content: "", prompt: caption, ts: Date.now() });
+        saveHistory();
+      });
+    }).then(function () {
+      showTyping(false); setBusy(false); renderAll(); afterSpend();
+    }).catch(function (e) {
+      showTyping(false); setBusy(false); renderAll(); afterSpend();
+      if (e && e.http) showError("Рисунок не получился: " + friendlyError(e.http, e.body, null, s), false, { label: "Ещё раз", fn: drawScene });
+      else showError("Рисунок не получился. Попробуй ещё раз или выбери другую модель для рисунков в настройках.", false, { label: "Ещё раз", fn: drawScene });
+    });
+  }
+  $("btn-draw").addEventListener("click", drawScene);
+
+  var viewer = $("viewer");
+  function openViewer(src) { $("viewer-img").src = src; $("viewer-save").href = src; $("viewer-save").download = "kairen-" + today() + ".jpg"; viewer.hidden = false; }
+  viewer.addEventListener("click", function (e) { if (e.target !== $("viewer-save")) viewer.hidden = true; });
+
+  /* ================= атмосфера: камин (Web Audio, без файлов) ================= */
+  var audio = null;
+  function buildFire() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    var ctx = new AC(), master = ctx.createGain();
+    master.gain.value = 0; master.connect(ctx.destination);
+    // ровный гул огня: коричневый шум через НЧ-фильтр
+    var len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0), last = 0;
+    for (var i = 0; i < len; i++) { var w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
+    var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    var lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 520;
+    var bed = ctx.createGain(); bed.gain.value = 0.55;
+    src.connect(lp); lp.connect(bed); bed.connect(master); src.start();
+    // медленное «дыхание» пламени
+    var lfo = ctx.createOscillator(), lfoG = ctx.createGain(); lfo.frequency.value = 0.13; lfoG.gain.value = 0.18;
+    lfo.connect(lfoG); lfoG.connect(bed.gain); lfo.start();
+    // треск: короткие щелчки шума
+    var cb = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.03), ctx.sampleRate), cd = cb.getChannelData(0);
+    for (var j = 0; j < cd.length; j++) cd[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / cd.length, 3);
+    var timer = null;
+    function crackle() {
+      var n = Math.random() < 0.25 ? 2 + Math.floor(Math.random() * 4) : 1;
+      for (var k = 0; k < n; k++) {
+        var t = ctx.currentTime + k * (0.02 + Math.random() * 0.06);
+        var s = ctx.createBufferSource(); s.buffer = cb; s.playbackRate.value = 0.6 + Math.random() * 1.4;
+        var bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 1500 + Math.random() * 3500; bp.Q.value = 0.8;
+        var g = ctx.createGain(); g.gain.value = 0.15 + Math.random() * 0.55;
+        s.connect(bp); bp.connect(g); g.connect(master); s.start(t);
+      }
+      timer = setTimeout(crackle, 80 + Math.random() * Math.random() * 900);
+    }
+    crackle();
+    return { ctx: ctx, master: master, stop: function () { clearTimeout(timer); } };
+  }
+  function setSound(on) {
+    var s = getSettings();
+    lsSet(LS.soundOn, on ? "1" : "0");
+    $("btn-sound").classList.toggle("on", on);
+    if (on) {
+      if (!audio) audio = buildFire();
+      if (!audio) return;
+      if (audio.ctx.state === "suspended") audio.ctx.resume();
+      audio.master.gain.setTargetAtTime(s.volume * 0.6, audio.ctx.currentTime, 0.6);
+    } else if (audio) {
+      audio.master.gain.setTargetAtTime(0, audio.ctx.currentTime, 0.3);
+    }
+  }
+  $("btn-sound").addEventListener("click", function () { setSound(lsGet(LS.soundOn, "0") !== "1"); });
+  // браузер разрешает звук только после первого действия пользователя
+  if (lsGet(LS.soundOn, "0") === "1") {
+    $("btn-sound").classList.add("on");
+    var resume = function () { document.removeEventListener("pointerdown", resume); document.removeEventListener("keydown", resume); setSound(true); };
+    document.addEventListener("pointerdown", resume); document.addEventListener("keydown", resume);
+  }
+
+  /* ================= отправка ================= */
+  function send() {
+    if (state.busy) { if (state.abort) state.abort.abort(); return; }
+    var text = inputEl.value.replace(/\s+$/, "");
+    if (!text.trim() && !state.attach) return;
+    var s = getSettings();
+    if (!readyToTalk(s)) { openSettings(true); return; }
+    if (overLimit() && limitOverride !== today()) {
+      showError("Лимит на сегодня (" + rub(s.dayLimit) + ") уже потрачен.", false, { label: "Всё равно продолжить сегодня", fn: function () { limitOverride = today(); send(); } });
+      return;
+    }
+    stopSpeak(); stopMic();
+    var msg = { role: "user", content: text, ts: Date.now() };
+    var photo = state.attach;
+    inputEl.value = ""; autosize(); clearAttach();
+    var p = Promise.resolve();
+    if (photo) { var id = newId("ph"); msg.media = id; p = mediaPut(id, photo).catch(function () { delete msg.media; }); }
+    p.then(function () {
+      state.history.push(msg); saveHistory();
+      renderAll(); requestReply();
+    });
+  }
+  function autosize() { inputEl.style.height = "auto"; inputEl.style.height = Math.min(inputEl.scrollHeight, 140) + "px"; }
+  inputEl.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  inputEl.addEventListener("input", autosize);
+  sendBtn.addEventListener("click", send);
+
+  /* ================= подтверждение ================= */
+  var confEl = $("confirm"), confYes = null;
+  function confirmBox(title, text, yesLabel, onYes, check) {
+    $("confirm-title").textContent = title; $("confirm-text").textContent = text; $("confirm-yes").textContent = yesLabel;
+    $("confirm-check-box").hidden = !check; $("confirm-check").checked = false;
+    if (check) $("confirm-check-text").textContent = check;
+    confYes = onYes; confEl.hidden = false; $("confirm-no").focus();
+  }
+  $("confirm-no").addEventListener("click", function () { confEl.hidden = true; });
+  $("confirm-yes").addEventListener("click", function () { confEl.hidden = true; var f = confYes; confYes = null; if (f) f($("confirm-check").checked); });
+  confEl.addEventListener("keydown", function (e) { if (e.key === "Escape") confEl.hidden = true; });
+
+  /* ================= истории ================= */
+  var storiesEl = $("stories");
+  function switchStory(id) {
+    if (state.abort) state.abort.abort();
+    stopSpeak(); hideError(); showTyping(false); setBusy(false);
+    state.story = id; lsSet(LS.current, id);
+    loadHistory();
+    if (getMemIdx() > state.history.length) setMemIdx(state.history.length);
+    if (!state.history.length) greet(); else renderAll();
+  }
+  function renderStories() {
+    var list = $("story-list"); list.innerHTML = "";
+    getStories().forEach(function (st) {
+      var row = document.createElement("div"); row.className = "item" + (st.id === state.story ? " current" : "");
+      var name = document.createElement("input"); name.type = "text"; name.value = st.name; name.title = "Название (можно переименовать)";
+      name.addEventListener("change", function () {
+        var v = name.value.trim(); if (!v) { name.value = st.name; return; }
+        var a = getStories(); a.forEach(function (x) { if (x.id === st.id) x.name = v; }); setStories(a); renderAll();
+      });
+      var n = jget(storyKey("history", st.id), []).length;
+      var meta = document.createElement("span"); meta.className = "meta"; meta.textContent = st.id === state.story ? "сейчас" : n + " сообщ.";
+      var open = document.createElement("button"); open.type = "button"; open.className = "ghost small"; open.textContent = "Открыть";
+      open.disabled = st.id === state.story;
+      open.onclick = function () { switchStory(st.id); storiesEl.hidden = true; inputEl.focus(); };
+      var restart = document.createElement("button"); restart.type = "button"; restart.className = "ghost small"; restart.textContent = "Заново";
+      restart.title = "Стереть переписку и сюжет этой истории";
+      restart.onclick = function () {
+        confirmBox("Начать «" + st.name + "» заново?", "Переписка и сюжет этой истории будут стёрты. Летопись о тебе, книга мира и другие истории останутся.", "Да, начать заново", function (alsoMem) {
+          lsDel(storyKey("history", st.id)); lsDel(storyKey("plot", st.id)); lsDel(storyKey("memIdx", st.id));
+          if (alsoMem) lsSet(LS.memory, "");
+          if (st.id === state.story) switchStory(st.id);
+          renderStories();
+        }, "Стереть и летопись о тебе (иначе он будет тебя помнить)");
+      };
+      var del = document.createElement("button"); del.type = "button"; del.className = "ghost small danger"; del.textContent = "Удалить";
+      del.onclick = function () {
+        var all = getStories();
+        if (all.length < 2) { showError("Это единственная история. Её можно начать заново, но не удалить.", false); return; }
+        confirmBox("Удалить «" + st.name + "»?", "История и её переписка будут стёрты с этого компьютера.", "Удалить", function () {
+          lsDel(storyKey("history", st.id)); lsDel(storyKey("plot", st.id)); lsDel(storyKey("memIdx", st.id));
+          var rest = getStories().filter(function (x) { return x.id !== st.id; }); setStories(rest);
+          if (st.id === state.story) switchStory(rest[0].id);
+          renderStories();
+        });
+      };
+      row.appendChild(name); row.appendChild(meta); row.appendChild(open); row.appendChild(restart); row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+  function newStory() {
+    var name = $("new-story").value.trim() || ("История " + (getStories().length + 1));
+    var id = newId("s"), a = getStories(); a.push({ id: id, name: name, created: Date.now() }); setStories(a);
+    $("new-story").value = "";
+    switchStory(id); storiesEl.hidden = true; inputEl.focus();
+  }
+  $("btn-stories").addEventListener("click", function () { renderStories(); storiesEl.hidden = false; });
+  $("stories-close").addEventListener("click", function () { storiesEl.hidden = true; });
+  $("btn-newstory").addEventListener("click", newStory);
+  $("new-story").addEventListener("keydown", function (e) { if (e.key === "Enter") newStory(); });
+  storiesEl.addEventListener("keydown", function (e) { if (e.key === "Escape") storiesEl.hidden = true; });
+
+  /* ================= книга мира: окно ================= */
+  var worldEl = $("world"), worldDraft = [];
+  function renderWorld() {
+    var list = $("world-list"); list.innerHTML = "";
+    if (!worldDraft.length) { var p = document.createElement("p"); p.className = "hint"; p.textContent = "Пока пусто. Например: «Северная башня — заброшенная обсерватория, где хранятся запретные свитки»."; list.appendChild(p); }
+    worldDraft.forEach(function (e, i) {
+      var card = document.createElement("div"); card.className = "wcard";
+      var top = document.createElement("div"); top.className = "row";
+      var title = document.createElement("input"); title.type = "text"; title.placeholder = "Название: место, персонаж, правило"; title.value = e.title || "";
+      title.oninput = function () { e.title = title.value; };
+      var rm = document.createElement("button"); rm.type = "button"; rm.className = "ghost small danger"; rm.textContent = "×"; rm.title = "Удалить запись";
+      rm.onclick = function () { worldDraft.splice(i, 1); renderWorld(); };
+      top.appendChild(title); top.appendChild(rm);
+      var keys = document.createElement("input"); keys.type = "text"; keys.placeholder = "Ключевые слова через запятую (башня, обсерватория)"; keys.value = e.keys || "";
+      keys.oninput = function () { e.keys = keys.value; };
+      var text = document.createElement("textarea"); text.rows = 3; text.placeholder = "Что Кайрену нужно знать об этом"; text.value = e.text || "";
+      text.oninput = function () { e.text = text.value; };
+      var al = document.createElement("label"); al.className = "check";
+      var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!e.always; cb.onchange = function () { e.always = cb.checked; };
+      al.appendChild(cb); al.appendChild(document.createTextNode(" всегда"));
+      card.appendChild(top); card.appendChild(keys); card.appendChild(text); card.appendChild(al);
+      list.appendChild(card);
+    });
+  }
+  $("btn-world").addEventListener("click", function () { worldDraft = JSON.parse(JSON.stringify(getWorld())); renderWorld(); worldEl.hidden = false; });
+  $("btn-addworld").addEventListener("click", function () { worldDraft.push({ id: newId("w"), title: "", keys: "", text: "", always: false }); renderWorld(); var t = $("world-list").querySelectorAll(".wcard input[type=text]"); if (t.length) t[t.length - 2].focus(); });
+  $("world-close").addEventListener("click", function () { worldEl.hidden = true; });
+  $("world-save").addEventListener("click", function () {
+    jset(LS.world, worldDraft.filter(function (e) { return (e.title && e.title.trim()) || (e.text && e.text.trim()); }));
+    worldEl.hidden = true;
+  });
+  worldEl.addEventListener("keydown", function (e) { if (e.key === "Escape") worldEl.hidden = true; });
+
+  /* ================= резервная копия ================= */
+  function exportData() {
+    var keys = {};
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf("kairen.") === 0 && k !== LS.key && k.indexOf("kairen.sync.") !== 0) keys[k] = localStorage.getItem(k);
+    }
+    return mediaAll().then(function (media) {
+      var blob = new Blob([JSON.stringify({ app: "kairen", version: 3, date: new Date().toISOString(), data: keys, media: media })], { type: "application/json" });
+      var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "kairen-backup-" + today() + ".json";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+      lsSet(LS.lastBackup, today());
+      updateBackupHint();
+    });
+  }
+  function importData(file) {
+    readText(file).then(function (txt) {
+      var j = JSON.parse(txt);
+      if (!j || j.app !== "kairen" || !j.data) throw new Error("not kairen");
+      confirmBox("Загрузить копию?", "Всё, что сейчас есть в приложении (истории, летопись, книга мира, картинки), заменится содержимым копии от " + String(j.date || "").slice(0, 10) + ". Ключ останется.", "Загрузить", function () {
+        var key = lsGet(LS.key, "");
+        var drop = [];
+        for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf("kairen.") === 0 && k.indexOf("kairen.sync.") !== 0 && k !== "kairen.deviceId") drop.push(k); }
+        drop.forEach(lsDel);
+        Object.keys(j.data).forEach(function (k) { if (k.indexOf("kairen.") === 0 && k !== LS.key && k.indexOf("kairen.sync.") !== 0 && k !== "kairen.deviceId") lsSet(k, j.data[k]); });
+        if (key) lsSet(LS.key, key);
+        mediaClear().then(function () {
+          return (j.media || []).reduce(function (p, m) { return p.then(function () { return mediaPut(m.id, m.data); }); }, Promise.resolve());
+        }).then(function () { location.reload(); });
+      });
+    }).catch(function () { showError("Это не похоже на копию Кайрена. Выбери файл kairen-backup-….json.", false); });
+  }
+  function readText(f) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsText(f); }); }
+  function maybeAutoBackup() {
+    var s = getSettings();
+    if (!s.autoBackup || lsGet(LS.lastBackup, "") === today()) return;
+    var talked = getStories().some(function (st) { return jget(storyKey("history", st.id), []).length > 1; });
+    if (talked) exportData();
+  }
+  function updateBackupHint() {
+    var lb = lsGet(LS.lastBackup, "");
+    $("backup-hint").textContent = "В копию входят все истории, летопись, книга мира, фото и рисунки. Ключа в ней нет." + (lb ? " Последняя копия: " + lb.split("-").reverse().join(".") + "." : " Копий ещё не было.");
+  }
+  $("btn-export").addEventListener("click", exportData);
+  $("btn-import").addEventListener("click", function () { $("file-import").click(); });
+  $("file-import").addEventListener("change", function () { if (this.files && this.files[0]) importData(this.files[0]); this.value = ""; });
+
+  /* ================= настройки ================= */
+  var setEl = $("settings"), fKey = $("f-key"), fModel = $("f-model"), fSel = $("f-model-select"), fNotes = $("f-notes"), fTemp = $("f-temp"), fHist = $("f-hist"), formMsg = $("form-msg");
+  var fProv = $("f-provider"), fUrl = $("f-url"), fMem = $("f-memory"), fPlot = $("f-plot"), fVoice = $("f-voice"), fAuto = $("f-autovoice"), fRate = $("f-rate");
+  var fName = $("f-username"), fPersona = $("f-persona"), fGhTok = $("f-ghtoken"), fGhRepo = $("f-ghrepo");
+  var fVision = $("f-vision"), fImg = $("f-imgmodel"), fLooks = $("f-looks"), fMicSend = $("f-micsend"), fVol = $("f-volume"), fLimit = $("f-daylimit"), fAutoB = $("f-autobackup");
+  K.models.forEach(function (m) { var o = document.createElement("option"); o.value = m.id; o.textContent = m.label; fSel.appendChild(o); });
+  var custom = document.createElement("option"); custom.value = ""; custom.textContent = "Другая модель (впиши id ниже)"; fSel.appendChild(custom);
+
+  var KEY_HINTS = {
+    proxyapi: "Ключ создаётся на <b>console.proxyapi.ru</b> → <b>Ключи API</b> → <b>Создать новый ключ API</b>. Баланс пополняется там же, в разделе <b>Биллинг</b>, в рублях. Ключ хранится только на этом устройстве.",
+    openrouter: "Из России OpenRouter с лета 2026 не принимает ни оплату, ни запросы. Если ты не в России: <b>openrouter.ai</b> → <b>Keys</b> → <b>Create Key</b>."
+  };
+  function modelHint() {
+    var p = fProv.value, txt;
+    if (p === "custom") txt = "Впиши id модели так, как его называет твой сервис (в LM Studio и Ollama — имя загруженной модели).";
+    else if (p === "proxyapi") txt = "Цены в рублях — в каталоге proxyapi.ru/models; там же можно скопировать id любой модели (кнопка «Копировать слаг»).";
+    else txt = "Свой id модели можно скопировать на openrouter.ai/models.";
+    $("model-hint").textContent = txt;
+  }
+  function syncSelect() { var has = K.models.some(function (x) { return x.id === fModel.value.trim(); }); fSel.value = has ? fModel.value.trim() : ""; modelHint(); }
+  function syncProvider() {
+    var p = fProv.value, c = p === "custom";
+    $("custom-url-box").hidden = !c;
+    $("key-label").textContent = c ? "Ключ API (если сервис его требует)" : p === "proxyapi" ? "Ключ ProxyAPI" : "Ключ OpenRouter";
+    fKey.placeholder = c ? "для LM Studio и Ollama можно оставить пустым" : p === "proxyapi" ? "sk-…" : "sk-or-v1-…";
+    $("key-hint").hidden = c;
+    if (!c) $("key-hint").innerHTML = KEY_HINTS[p];
+    $("spend-hint").hidden = p !== "proxyapi";
+    modelHint();
+  }
+  fProv.addEventListener("change", syncProvider);
+  fSel.addEventListener("change", function () { if (fSel.value) fModel.value = fSel.value; else fModel.focus(); modelHint(); });
+  fModel.addEventListener("input", syncSelect);
+  $("btn-showkey").addEventListener("click", function () { var show = fKey.type === "password"; fKey.type = show ? "text" : "password"; this.textContent = show ? "Скрыть" : "Показать"; });
+  $("btn-balance").addEventListener("click", function () { $("spend-line").textContent = "Проверяю…"; fetchBalance().then(showSpend); });
+  fVol.addEventListener("input", function () { lsSet(LS.volume, fVol.value); if (audio && lsGet(LS.soundOn, "0") === "1") audio.master.gain.setTargetAtTime(parseFloat(fVol.value) * 0.6, audio.ctx.currentTime, 0.2); });
+
+  function fillVoices(selected) {
+    fVoice.innerHTML = "";
+    var vs = ruVoices();
+    if (!synth || !vs.length) { var o = document.createElement("option"); o.value = ""; o.textContent = synth ? "Голоса ещё загружаются…" : "Этот браузер не умеет читать вслух"; fVoice.appendChild(o); return; }
+    var chosen = pickVoice(selected);
+    vs.forEach(function (v) {
+      var o = document.createElement("option"); o.value = v.name;
+      o.textContent = v.name.replace(/^Microsoft\s+/, "").replace(/\s*-\s*Russian.*$/, "");
+      if (chosen && v.name === chosen.name) o.selected = true;
+      fVoice.appendChild(o);
+    });
+  }
+  if (synth && synth.addEventListener) synth.addEventListener("voiceschanged", function () { if (!setEl.hidden) fillVoices(fVoice.value || getSettings().voice); });
+  $("btn-testvoice").addEventListener("click", function () {
+    speakText("*усмехается* Ну что, так лучше слышно? Садись ближе к огню" + (lsGet("kairen.userName", K.userName || "") ? ", " + userName() : "") + ".", null, { voice: fVoice.value, rate: parseFloat(String(fRate.value).replace(",", ".")) || 1 });
+  });
+
+  function openSettings(first) {
+    var s = getSettings();
+    fProv.value = s.provider; if (!fProv.value) fProv.value = "proxyapi"; fUrl.value = s.url;
+    fKey.value = s.key; fModel.value = s.model; fVision.value = s.vision; fImg.value = s.imgModel;
+    fNotes.value = s.notes; fLooks.value = s.looks; fTemp.value = isNaN(s.temp) ? 0.9 : s.temp; fHist.value = s.hist;
+    fMem.value = getMemory(); fPlot.value = getPlot(); fAuto.checked = s.autoVoice; fRate.value = s.rate; fMicSend.checked = s.micSend;
+    fVol.value = s.volume; fLimit.value = s.dayLimit || 0; fAutoB.checked = s.autoBackup;
+    fName.value = lsGet(LS.userName, "") || K.userName || ""; fPersona.value = getPersona();
+    fGhTok.value = lsGet(LS.syncToken, ""); fGhRepo.value = lsGet(LS.syncRepo, "") || "kairen-data";
+    setSyncStatus(syncOn() ? (sync.status || "Синхронизация подключена: " + lsGet(LS.syncOwner, "") + "/" + lsGet(LS.syncRepo, "") + ".") : "Синхронизация не подключена.");
+    fillVoices(s.voice); syncProvider(); syncSelect(); showSpend(); updateBackupHint();
+    formMsg.hidden = !first;
+    if (first) formMsg.textContent = "Чтобы начать разговор, вставь ключ ProxyAPI (или выбери другой сервис).";
+    setEl.hidden = false; (first ? fKey : fModel).focus();
+    if (!first) fetchBalance().then(showSpend);
+  }
+  function closeSettings() { setEl.hidden = true; inputEl.focus(); }
+  function num(v, d, lo, hi) { var n = parseFloat(String(v).replace(",", ".")); if (isNaN(n)) n = d; return Math.max(lo, Math.min(hi, n)); }
+  function saveSettings() {
+    var prov = fProv.value, url = fUrl.value.trim(), key = fKey.value.trim(), model = fModel.value.trim();
+    if (prov !== "custom" && !key) { formMsg.hidden = false; formMsg.textContent = "Вставь ключ: без него Кайрен не сможет ответить."; fKey.focus(); return; }
+    if (prov === "custom" && !/^https?:\/\//i.test(url)) { formMsg.hidden = false; formMsg.textContent = "Впиши адрес сервиса целиком, начиная с http:// или https://."; fUrl.focus(); return; }
+    var keyChanged = key !== lsGet(LS.key, "");
+    lsSet(LS.provider, prov); lsSet(LS.url, url); lsSet(LS.key, key);
+    lsSet(LS.model, model || K.defaultModel); lsSet(LS.vision, fVision.value.trim() || DEFAULT_VISION); lsSet(LS.imgModel, fImg.value.trim() || DEFAULT_IMAGE);
+    lsSet(LS.notes, fNotes.value); lsSet(LS.looks, fLooks.value);
+    if (fName.value.trim()) lsSet(LS.userName, fName.value.trim());
+    if (fPersona.value.trim() && fPersona.value !== getPersona()) lsSet(LS.persona, fPersona.value);
+    lsSet(LS.temp, String(num(fTemp.value, 0.9, 0, 1.5))); lsSet(LS.hist, String(Math.round(num(fHist.value, 40, 4, 200))));
+    lsSet(LS.memory, fMem.value); lsSet(storyKey("plot"), fPlot.value);
+    lsSet(LS.voice, fVoice.value); lsSet(LS.autoVoice, fAuto.checked ? "1" : "0"); lsSet(LS.rate, String(num(fRate.value, 1, 0.5, 2)));
+    lsSet(LS.micSend, fMicSend.checked ? "1" : "0"); lsSet(LS.volume, fVol.value);
+    lsSet(LS.dayLimit, String(num(fLimit.value, 0, 0, 100000))); lsSet(LS.autoBackup, fAutoB.checked ? "1" : "0");
+    if (keyChanged) { lsDel(LS.balance); lsDel("kairen.balanceOk"); }
+    closeSettings(); hideError();
+  }
+  $("btn-settings").addEventListener("click", function () { openSettings(false); });
+  $("btn-sync-connect").addEventListener("click", function () {
+    var tok = fGhTok.value.trim(), repo = fGhRepo.value.trim().replace(/^.*\//, "") || "kairen-data";
+    if (!tok) { setSyncStatus("Вставь токен GitHub."); fGhTok.focus(); return; }
+    setSyncStatus("Подключаю…");
+    connectSync(tok, repo).then(function (name) {
+      setSyncStatus("Подключено к " + name + ". Синхронизирую…");
+      startSyncLoop();
+    }).catch(function (e) { setSyncStatus(e && e.message ? e.message : "Не получилось подключиться."); });
+  });
+  $("btn-sync-now").addEventListener("click", function () { if (!syncOn()) { setSyncStatus("Сначала подключи синхронизацию."); return; } setSyncStatus("Синхронизирую…"); syncNow(); });
+  $("btn-sync-off").addEventListener("click", function () { clearInterval(sync.poll); disconnectSync(); fGhTok.value = ""; });
+  $("btn-cancel").addEventListener("click", closeSettings);
+  $("btn-save").addEventListener("click", saveSettings);
+  setEl.addEventListener("keydown", function (e) { if (e.key === "Escape") closeSettings(); });
+
+  /* ================= старт ================= */
+  function greet() {
+    state.history = [{ role: "assistant", content: K.firstMessage, ts: Date.now() }];
+    saveHistory(); renderAll();
+  }
+  migrate();
+  // личный характер и имя из локального character.js переносим в общие данные (на открытой странице их нет)
+  if (K.personal) {
+    if (!lsGet(LS.persona, "")) lsSet(LS.persona, K.systemPrompt);
+    if (!lsGet(LS.userName, "") && K.userName) lsSet(LS.userName, K.userName);
+  }
+  state.story = lsGet(LS.current, "") || getStories()[0].id;
+  if (!currentStory()) { state.story = getStories()[0].id; lsSet(LS.current, state.story); }
+  loadHistory();
+  if (getMemIdx() > state.history.length) setMemIdx(state.history.length);
+  if (!state.history.length) greet(); else renderAll();
+  if (!readyToTalk(getSettings())) openSettings(true); else { inputEl.focus(); fetchBalance(); }
+  startSyncLoop();
+
+  window.__kairen = { state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow };
+})();

@@ -1,0 +1,20 @@
+{
+ "name": "Кайрен",
+ "short_name": "Кайрен",
+ "start_url": "./index.html",
+ "display": "standalone",
+ "background_color": "#080d1a",
+ "theme_color": "#080d1a",
+ "icons": [
+  {
+   "src": "icon_192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "portrait_256.png",
+   "sizes": "256x256",
+   "type": "image/png"
+  }
+ ]
+}
