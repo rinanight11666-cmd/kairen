@@ -39,7 +39,7 @@
     stories: CP + "stories", current: CP + "currentStory", world: CP + "world", personaVer: CP + "personaVer",
     spend: "kairen.spend", balance: "kairen.balance", dayLimit: "kairen.dayLimit",
     autoBackup: "kairen.autoBackup", lastBackup: "kairen.lastBackup",
-    ttsMode: "kairen.ttsMode", ttsModel: "kairen.ttsModel", ttsVoice: CP + "ttsVoice",
+    ttsMode: "kairen.ttsMode", ttsModel: "kairen.ttsModel", sttModel: "kairen.sttModel", ttsVoice: CP + "ttsVoice",
     pro: "kairen.pro", proHours: "kairen.proHours", proMax: "kairen.proMax", proFrom: "kairen.proFrom", proTo: "kairen.proTo",
     lettersAuto: "kairen.lettersAuto", letters: CP + "letters", dates: "kairen.dates",
     // старые ключи (до историй)
@@ -54,8 +54,15 @@
   };
   var DEFAULT_VISION = "deepseek/deepseek-v4.1-flash";
   var DEFAULT_IMAGE = "openai/gpt-image-2.6-flare";
-  var DEAD_IMAGE_MODELS = ["openai/gpt-image-1-mini"];
-  var IMAGE_FALLBACKS = ["openai/gpt-image-2.6-flare", "openai/gpt-image-2.5-flare", "google/gemini-nano-banana-2.1", "black-forest-labs/flux-3-image"];   // таких моделей в ProxyAPI нет — заменяем на рабочую
+  // таких моделей в ProxyAPI нет (страницы моделей отдают 404) — заменяем на рабочую
+  var DEAD_IMAGE_MODELS = ["openai/gpt-image-1-mini", "gpt-image-1-mini", "openai/gpt-image-1", "gpt-image-1"];
+  function fixImageModel(m) {
+    m = String(m || "").trim();
+    if (!m || DEAD_IMAGE_MODELS.indexOf(m.toLowerCase()) >= 0) return DEFAULT_IMAGE;
+    if (m.indexOf("/") < 0 && /^(gpt-image|dall-e)/i.test(m)) m = "openai/" + m;   // забыли приставку openai/
+    return m;
+  }
+  var IMAGE_FALLBACKS = ["openai/gpt-image-2.6-flare", "openai/gpt-image-2.5-flare", "google/gemini-nano-banana-2.1", "black-forest-labs/flux-3-image"];   // пробуем по очереди, если модель отказывает
   var MAX_STORED = 600;
   var SUMMARY_MIN = 16, SUMMARY_MAX = 80;
 
@@ -72,6 +79,15 @@
   function jget(k, d) { try { var v = JSON.parse(lsGet(k, "null")); return v === null ? d : v; } catch (e) { return d; } }
   function jset(k, v) { return lsSet(k, JSON.stringify(v)); }
 
+  // у каждого персонажа свой тембр; если раньше сохранился общий onyx, а у персонажа задан другой, заменяем один раз
+  function charVoice() {
+    var def = K.ttsVoice || "onyx", cur = lsGet(LS.ttsVoice, def) || def, vkey = CP + "ttsVoiceVer";
+    if (lsGet(vkey, "") !== "2") {
+      if (cur === "onyx" && def !== "onyx") { cur = def; lsSet(LS.ttsVoice, def); }
+      lsSet(vkey, "2");
+    }
+    return cur;
+  }
   function getSettings() {
     var pitch = parseFloat(lsGet(LS.pitch, "0.7")), rate = parseFloat(lsGet(LS.rate, "1")), vol = parseFloat(lsGet(LS.volume, "0.5")), lim = parseFloat(lsGet(LS.dayLimit, "0"));
     return {
@@ -80,7 +96,7 @@
       key: lsGet(LS.key, ""),
       model: lsGet(LS.model, K.defaultModel) || K.defaultModel,
       vision: lsGet(LS.vision, DEFAULT_VISION) || DEFAULT_VISION,
-      imgModel: (function (m) { return (!m || DEAD_IMAGE_MODELS.indexOf(m) >= 0) ? DEFAULT_IMAGE : m; })(lsGet(LS.imgModel, DEFAULT_IMAGE)),
+      imgModel: fixImageModel(lsGet(LS.imgModel, DEFAULT_IMAGE)),
       notes: lsGet(LS.notes, ""),
       looks: lsGet(LS.looks, ""),
       temp: parseFloat(lsGet(LS.temp, "0.9")),
@@ -93,8 +109,9 @@
       volume: isNaN(vol) ? 0.5 : vol,
       dayLimit: isNaN(lim) ? 0 : lim,
       ttsMode: lsGet(LS.ttsMode, "neural"),
+      sttModel: lsGet(LS.sttModel, "openai/gpt-4o-mini-transcribe") || "openai/gpt-4o-mini-transcribe",
       ttsModel: lsGet(LS.ttsModel, "openai/gpt-4o-mini-tts") || "openai/gpt-4o-mini-tts",
-      ttsVoice: lsGet(LS.ttsVoice, K.ttsVoice || "onyx") || "onyx",
+      ttsVoice: charVoice(),
       pro: lsGet(LS.pro, "1") === "1",
       proHours: Math.max(1, parseFloat(lsGet(LS.proHours, "4")) || 4),
       proMax: Math.max(1, parseInt(lsGet(LS.proMax, "2"), 10) || 2),
@@ -151,7 +168,7 @@
   /* ================= синхронизация через закрытый GitHub-репозиторий ================= */
   // Всё общее (истории, летопись, книга мира, характер, настройки разговора) лежит в state.json,
   // фото и рисунки — в media/<id>.jpg. Ключ ProxyAPI, токен и настройки голоса остаются на устройстве.
-  var LOCAL_ONLY = ["kairen.ttsMode", "kairen.ttsModel", "kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.pitch", "kairen.micSend", "kairen.volume", "kairen.soundOn",
+  var LOCAL_ONLY = ["kairen.ttsMode", "kairen.ttsModel", "kairen.sttModel", "kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.pitch", "kairen.micSend", "kairen.volume", "kairen.soundOn",
     "kairen.autoBackup", "kairen.lastBackup", "kairen.balance", "kairen.balanceOk", "kairen.deviceId", "kairen.spend", "kairen.char"];
   var sync = { applying: false, timer: null, pushing: false, pulling: false, again: false, lastPull: 0, status: "", poll: null };
   function syncable(k) { return k && k.indexOf("kairen.") === 0 && k.indexOf("kairen.sync.") !== 0 && LOCAL_ONLY.indexOf(k) < 0; }
@@ -524,7 +541,7 @@
   function addMessage(m, idx, anim) {
     var role = m.role;
     var wrap = document.createElement("div");
-    wrap.className = "msg " + (role === "user" ? "me" : "him") + (isArt(m) ? " art" : "");
+    wrap.className = "msg " + (role === "user" ? "me" : "him") + (isArt(m) ? " art" : "") + (m.via === "call" ? " via-call" : "");
     if (anim === false) wrap.style.animation = "none";
     var b = document.createElement("div");
     b.className = "bubble";
@@ -637,10 +654,18 @@
   }
 
   /* ================= ошибки ================= */
+  // ProxyAPI отвечает полем detail, конечный сервис — объектом error.message
+  function apiErrorText(body) {
+    if (!body) return "";
+    if (typeof body === "string") return body.slice(0, 300);
+    var m = (body.error && (body.error.message || body.error)) || body.detail || body.message || "";
+    if (typeof m !== "string") { try { m = JSON.stringify(m); } catch (e) { m = ""; } }
+    return String(m).slice(0, 300);
+  }
   function friendlyError(status, body, err, s) {
     s = s || getSettings();
     var who = serviceName(s), msg = "";
-    try { msg = (body && ((body.error && (body.error.message || body.error)) || body.detail || body.message)) || ""; if (typeof msg !== "string") msg = JSON.stringify(msg); } catch (e) {}
+    try { msg = apiErrorText(body); } catch (e) {}
     if (err) return isCustom(s) ? "Не получилось связаться с сервисом по адресу из настроек. Проверь адрес и что сервис (или LM Studio / Ollama) запущен." : "Нет связи с " + who + ". Проверь интернет и попробуй ещё раз." + (isOR(s) ? " Из России OpenRouter с лета 2026 не работает, выбери в настройках ProxyAPI." : "");
     if (status === 401) return "Ключ " + (isCustom(s) ? "" : who + " ") + "не подошёл. Проверь его в настройках.";
     if (status === 402) return "На балансе " + who + " закончились деньги (или исчерпан бюджет ключа). Пополни его в личном кабинете.";
@@ -686,6 +711,8 @@
     if (s.notes && s.notes.trim()) p += "\n\nЗаметки, которые " + nm + " написала о себе сама (учитывай их в разговоре):\n" + s.notes.trim();
     var mem = getMemory().trim(), plot = getPlot().trim();
     if (mem) p += "\n\nТвоя летопись о ней и о вас (это твоя память из прошлых разговоров, опирайся на неё, вспоминай детали к месту, но не пересказывай целиком):\n" + mem;
+    var rel = relationFor();
+    if (rel) p += relPrompt(rel);
     var dl = datesPrompt();
     if (dl) p += "\n\nВажные даты собеседницы (вспомни о них к месту, о сегодняшней обязательно, но в образе и без напоминалок):\n" + dl;
     var st = currentStory();
@@ -731,10 +758,7 @@
       renderAll(); if (!opts.pro) inputEl.focus();
       afterSpend();
       if (ok && acc.trim() && opts.pro) notify(acc);
-      if (call.on) {
-        if (ok && acc.trim()) { setCallText(K.short + " говорит…"); speakText(acc, chatEl.querySelector(".msg.last .act-speak"), { force: true }, function () { call.silent = 0; listen(); }); }
-        else endCall();
-      } else if (ok && acc.trim() && s.autoVoice && !(opts.pro && document.hidden)) speakText(acc, chatEl.querySelector(".msg.last .act-speak"));
+      if (ok && acc.trim() && s.autoVoice && !(opts.pro && document.hidden)) speakText(acc, chatEl.querySelector(".msg.last .act-speak"));
       if (ok && acc.trim()) {
         maybeSummarize();
         maybeAutoBackup();
@@ -1072,8 +1096,6 @@
     };
     rec.onerror = function (e) {
       sentErr = true;
-      if (call.on && (e.error === "no-speech" || e.error === "aborted")) return;
-      if (call.on) { var em = e.error; setTimeout(function () { endCall(em === "not-allowed" || em === "service-not-allowed" ? "Браузер не дал доступ к микрофону: разреши его в настройках браузера и позвони снова." : "Микрофон отключился (" + em + "). Звонок завершён."); }, 0); return; }
       if (e.error === "not-allowed" || e.error === "service-not-allowed") showError("Браузер не дал доступ к микрофону. Разреши его: значок замка или камеры в адресной строке окна, либо Параметры Windows → Конфиденциальность → Микрофон.", false);
       else if (e.error === "no-speech") showError("Ничего не услышала. Нажми на микрофон и говори чуть громче.", false);
       else if (e.error === "network") showError("Распознавание речи не работает без интернета.", false);
@@ -1081,48 +1103,383 @@
     };
     rec.onend = function () {
       rec = null; micBtn.classList.remove("on"); if (!state.busy) statusEl.textContent = K.status;
-      inputEl.value = (micBase + finalText).replace(/\s+$/, ""); autosize(); if (!call.on) inputEl.focus();
-      if (call.on) {
-        if (finalText.trim()) { call.silent = 0; setCallText(K.short + " думает…"); send(); }
-        else if (call.on) { call.silent++; if (call.silent >= 3) endCall("Тишина три раза подряд — звонок завершён."); else setTimeout(listen, 300); }
-        return;
-      }
+      inputEl.value = (micBase + finalText).replace(/\s+$/, ""); autosize(); inputEl.focus();
       if (!sentErr && finalText.trim() && getSettings().micSend) send();
     };
     try { rec.start(); } catch (e) { rec = null; micBtn.classList.remove("on"); }
   }
   micBtn.addEventListener("click", function () { if (call.on) return; startMic(); });
 
-  /* ================= звонок: разговор голосом без рук ================= */
-  var call = { on: false, silent: 0 }, callBtn = $("btn-call");
-  if (!SR) callBtn.hidden = true;
-  function setCallText(t) { $("call-text").textContent = t; }
-  function listen() {
-    if (!call.on) return;
-    if (state.busy) return;
-    setCallText("Слушаю… говори");
-    startMic();
+  /* ================= звонок: разговор голосом, как по телефону ================= */
+  // Запись голоса (MediaRecorder) -> конец фразы по тишине -> распознавание ProxyAPI -> ответ потоком ->
+  // озвучка по предложениям (gpt-4o-mini-tts) через Web Audio без пауз. Если она заговорила, ответ обрывается.
+  var call = { on: false }, callBtn = $("btn-call"), C = null;
+  var CALL = { silenceMs: 1200, minSpeechMs: 350, restartMs: 2200, maxUtterMs: 60000, bargeMs: 450, startMs: 160, idleEndMs: 300000 };
+  var CALL_PROMPT = "СЕЙЧАС ИДЁТ ГОЛОСОВОЙ ЗВОНОК. Вы говорите по телефону, она слышит только твой голос. Отвечай как живая речь: одно-три коротких предложения, не больше сорока слов. " +
+    "Никаких звёздочек, ремарок, описаний действий и обстановки, списков, эмодзи и скобок: только то, что ты произносишь вслух. Не пересказывай её слова и не начинай с её имени. " +
+    "Говори разговорно, можно «…», паузы и междометия. Числа и даты пиши словами. Характер, тон и обращение к ней остаются прежними, как в переписке. Если она тебя перебила, подхвати новую мысль, не возвращайся к недосказанному.";
+  function callSupported() {
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && (window.AudioContext || window.webkitAudioContext));
   }
+  if (!callSupported()) callBtn.hidden = true;
+  var callEl = $("call-screen"), callStatusEl = $("call-status"), callTimerEl = $("call-timer"), callSubEl = $("call-sub"), callMuteBtn = $("call-mute");
+  function pickMime() {
+    var list = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
+    for (var i = 0; i < list.length; i++) { try { if (MediaRecorder.isTypeSupported(list[i])) return list[i]; } catch (e) {} }
+    return "";
+  }
+  function micErrorText(e) {
+    var n = e && e.name;
+    if (n === "NotAllowedError" || n === "SecurityError" || n === "PermissionDeniedError") return "Браузер не дал доступ к микрофону. Разреши его: значок замка слева от адреса, потом «Микрофон» и «Разрешить». На iPhone: Настройки, Safari, Микрофон, «Спрашивать» или «Разрешить», потом обнови страницу.";
+    if (n === "NotFoundError" || n === "OverconstrainedError") return "Микрофон не найден. Подключи его и попробуй ещё раз.";
+    if (n === "NotReadableError" || n === "AbortError") return "Микрофон занят другим приложением или не открылся. Закрой другие звонки и попробуй ещё раз.";
+    return "Не получилось включить микрофон" + (e && e.message ? " (" + String(e.message).slice(0, 120) + ")" : "") + ".";
+  }
+  function fmtDur(ms) { var t = Math.max(0, Math.round(ms / 1000)), m = Math.floor(t / 60), s = t % 60; return m + ":" + (s < 10 ? "0" : "") + s; }
+  function callStatusText() {
+    if (!C) return "";
+    if (C.inSpeech) return "Слушаю… говори";
+    if (C.phase === "transcribe") return "Распознаю…";
+    if (C.phase === "think") return K.short + " думает…";
+    if (C.phase === "speak") return K.short + " говорит…";
+    return C.muted ? "Микрофон выключен" : "Слушаю… говори";
+  }
+  function setCallUi() {
+    if (!C) return;
+    var st = C.inSpeech ? "listen" : C.phase;
+    callEl.className = "call-screen call-state-" + st + (C.muted ? " muted" : "");
+    callStatusEl.textContent = callStatusText();
+  }
+  function setCallSub(t) { callSubEl.textContent = t || ""; callSubEl.scrollTop = callSubEl.scrollHeight; }
+  function toast(t, ms) {
+    var el = $("toast"); if (!el) return;
+    el.textContent = t; el.hidden = false; clearTimeout(toast.t);
+    toast.t = setTimeout(function () { el.hidden = true; }, ms || 6000);
+  }
+  function callLevel() {
+    var d = C.td; C.analyser.getByteTimeDomainData(d);
+    var sum = 0; for (var i = 0; i < d.length; i++) { var v = (d[i] - 128) / 128; sum += v * v; }
+    return Math.sqrt(sum / d.length);
+  }
+  function startRecorder() {
+    var rec;
+    try { rec = C.mime ? new MediaRecorder(C.stream, { mimeType: C.mime }) : new MediaRecorder(C.stream); }
+    catch (e) { endCall("Запись голоса не запустилась" + (e && e.message ? " (" + String(e.message).slice(0, 100) + ")" : "") + ". Попробуй другой браузер."); return null; }
+    var chunks = [];
+    rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+    C.rec = rec; C.chunks = chunks; C.recStart = Date.now();
+    try { rec.start(); } catch (e) { endCall("Запись голоса не запустилась. Попробуй ещё раз."); return null; }
+    return rec;
+  }
+  // остановить текущую запись; keep: вернуть записанное; сразу начать новую запись, чтобы ничего не терять
+  function cutRecorder(keep) {
+    var rec = C.rec, chunks = C.chunks, type = (rec && rec.mimeType) || C.mime || "audio/webm";
+    C.rec = null;
+    var p = new Promise(function (res) {
+      if (!rec || rec.state === "inactive") return res(null);
+      rec.onstop = function () { res(keep && chunks.length ? new Blob(chunks, { type: type }) : null); };
+      try { rec.stop(); } catch (e) { res(null); }
+    });
+    if (!C.closing) startRecorder();
+    return p;
+  }
+  function vadTick() {
+    if (!C || C.closing) return;
+    var now = Date.now(), lvl = C.muted ? 0 : callLevel();
+    callEl.style.setProperty("--lvl", Math.min(1, lvl * 7).toFixed(2));
+    var aiBusy = C.phase === "think" || C.phase === "speak";
+    var thr = Math.max(aiBusy ? 0.06 : 0.03, C.floor * (aiBusy ? 5 : 3.5));
+    var low = Math.max(0.015, C.floor * 2);
+    if (!C.inSpeech) {
+      if (lvl > thr) {
+        if (!C.loudSince) C.loudSince = now;
+        C.quietSince = 0;
+        if (now - C.loudSince >= (aiBusy ? CALL.bargeMs : CALL.startMs)) beginSpeech(now);
+      } else {
+        // в речи есть провалы между слогами: громкость сбрасываем, только если тихо дольше 200 мс
+        if (C.loudSince) { if (!C.quietSince) C.quietSince = now; if (now - C.quietSince > 200) { C.loudSince = 0; C.quietSince = 0; } }
+        if (!C.muted && !C.loudSince) C.floor = Math.min(0.05, C.floor * 0.97 + lvl * 0.03);
+        if (C.rec && now - C.recStart > CALL.restartMs) cutRecorder(false);
+        if (C.phase === "listen" && !C.reply && now - C.lastActive > CALL.idleEndMs) endCall("Долго молчали, звонок завершён.");
+      }
+    } else {
+      if (lvl > low) C.lastVoice = now;
+      if (now - C.lastVoice >= CALL.silenceMs || now - C.speechStart > CALL.maxUtterMs) endSpeech(now);
+    }
+  }
+  function beginSpeech(now) {
+    C.inSpeech = true; C.speechStart = now; C.lastVoice = now; C.lastActive = now; C.loudSince = 0;
+    if (C.reply) interruptReply();
+    setCallUi();
+  }
+  function endSpeech(now) {
+    var voiced = C.lastVoice - C.speechStart;
+    C.inSpeech = false; C.lastActive = now;
+    if (C.muted || voiced < CALL.minSpeechMs) { cutRecorder(false); setCallUi(); maybeReply(); return; }
+    cutRecorder(true).then(function (blob) {
+      if (!C || C.closing) return;
+      if (!blob || blob.size < 1500) { setCallUi(); maybeReply(); return; }
+      handleUtterance(blob);
+    });
+    setCallUi();
+  }
+  /* --- распознавание --- */
+  function sttEndpoint(s) { return endpoint(s).replace(/\/chat\/completions$/, "/audio/transcriptions"); }
+  function transcribe(blob, s) {
+    var t = blob.type || "";
+    var ext = /mp4|aac|m4a/.test(t) ? "m4a" : /ogg/.test(t) ? "ogg" : /wav/.test(t) ? "wav" : "webm";
+    var fd = new FormData();
+    fd.append("file", blob, "speech." + ext);
+    fd.append("model", s.sttModel);
+    fd.append("language", "ru");
+    fd.append("prompt", "Телефонный разговор по-русски. Имена: " + [realName(), userName(), K.short].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(", ") + ".");
+    var h = {}; if (s.key) h["Authorization"] = "Bearer " + s.key;
+    return fetch(sttEndpoint(s), { method: "POST", headers: h, body: fd }).then(function (res) {
+      if (!res.ok) return res.text().then(function (tx) { var b = null; try { b = JSON.parse(tx); } catch (e) { b = tx; } throw { http: res.status, body: b, stt: true }; });
+      return res.json();
+    }).then(function (j) { return String((j && j.text) || "").replace(/\s+/g, " ").trim(); });
+  }
+  var STT_JUNK = /^(продолжение следует|субтитры[^.]*|спасибо за просмотр|редактор субтитров[^.]*|подписывайтесь[^.]*)[.!\s]*$/i;
+  function callErrText(e, s, what) {
+    if (e && e.http) {
+      var raw = apiErrorText(e.body), fr = friendlyError(e.http, e.body, null, s);
+      if (e.stt && e.http === 404) fr = "Модель распознавания «" + s.sttModel + "» не найдена. Проверь её в настройках, в разделе «Голос».";
+      if (e.stt && e.http === 403) fr = "У ключа нет доступа к распознаванию речи (модель «" + s.sttModel + "»). Включи её в настройках ключа ProxyAPI.";
+      return what + " (код " + e.http + "): " + fr + (raw && fr.indexOf(raw) < 0 ? " Ответ сервиса: «" + raw + "»" : "");
+    }
+    if (e && e.name === "TypeError") return what + ": нет связи с " + serviceName(s) + ". Проверь интернет.";
+    return what + (e && e.message ? ": " + String(e.message).slice(0, 160) : "") + ".";
+  }
+  function callFatal(e) { return e && (e.http === 401 || e.http === 402 || e.http === 403 || e.http === 404); }
+  function handleUtterance(blob) {
+    var s = getSettings();
+    C.transcribing++; C.phase = C.reply ? C.phase : "transcribe"; setCallUi();
+    transcribe(blob, s).then(function (text) {
+      if (!C || C.closing) return;
+      C.transcribing--; C.sttErrors = 0;
+      if (!text || text.length < 2 || STT_JUNK.test(text)) { refreshPhase(); maybeReply(); return; }
+      state.history.push({ role: "user", content: text, ts: Date.now(), hero: activeHero().id, via: "call" });
+      saveHistory(); C.awaitReply = true; C.lastActive = Date.now();
+      setCallSub(userName() + ": " + text);
+      refreshPhase(); maybeReply();
+    }).catch(function (e) {
+      if (!C || C.closing) return;
+      C.transcribing--; refreshPhase();
+      var msg = callErrText(e, s, "Не получилось распознать речь");
+      if (callFatal(e) || ++C.sttErrors >= 3) { endCall(msg); return; }
+      setCallSub(msg); maybeReply();
+    });
+  }
+  function refreshPhase() {
+    if (!C) return;
+    if (C.reply && !C.reply.dead) C.phase = C.reply.playing ? "speak" : "think";
+    else C.phase = C.transcribing > 0 ? "transcribe" : "listen";
+    setCallUi();
+  }
+  function maybeReply() {
+    if (!C || C.closing || !C.awaitReply || C.inSpeech || C.transcribing > 0 || C.reply) { refreshPhase(); return; }
+    C.awaitReply = false; startReply();
+  }
+  /* --- ответ: поток текста и озвучка по предложениям --- */
+  function nextCut(buf, final) {
+    var open = false;
+    for (var i = 0; i < buf.length; i++) {
+      var c = buf.charAt(i);
+      if (c === "*") { open = !open; continue; }
+      if (open || !/[.!?…]/.test(c)) continue;
+      var j = i + 1;
+      while (j < buf.length && /[.!?…"»”)\]]/.test(buf.charAt(j))) j++;
+      var ends = j < buf.length ? /\s/.test(buf.charAt(j)) : final;
+      if (ends && (cleanSpeech(buf.slice(0, j)).length >= 14 || (final && j >= buf.length))) return j;
+      i = j - 1;
+    }
+    if (!open && buf.length > 190) { var k = Math.max(buf.lastIndexOf(", ", 170), buf.lastIndexOf(" — ", 170)); if (k > 60) return k + 1; }
+    return -1;
+  }
+  function callTts(text, s, signal) {
+    var style = (K.ttsStyle || DEFAULT_TTS_STYLE) + " Это живой телефонный разговор: говори естественно и коротко, без театральности.";
+    return fetch(speechEndpoint(s), {
+      method: "POST", signal: signal, headers: headers(s),
+      body: JSON.stringify({ model: s.ttsModel, input: text, voice: s.ttsVoice, instructions: style, response_format: "mp3" })
+    }).then(function (res) {
+      if (!res.ok) return res.text().then(function (tx) { var b = null; try { b = JSON.parse(tx); } catch (e) { b = tx; } throw { http: res.status, body: b, tts: true }; });
+      return res.arrayBuffer();
+    }).then(function (ab) {
+      return new Promise(function (ok, bad) { var p = C.ctx.decodeAudioData(ab, ok, bad); if (p && p.catch) p.catch(bad); });
+    });
+  }
+  function startReply() {
+    var s = getSettings();
+    if (overLimit() && limitOverride !== today()) { endCall("Лимит на сегодня (" + rub(s.dayLimit) + ") уже потрачен."); return; }
+    var ctrl = new AbortController();
+    var R = { ctrl: ctrl, acc: "", pend: "", sentences: [], scheduled: 0, live: 0, nextT: 0, sources: [], llmDone: false, dead: false, playing: false, msg: null, ttsErrors: 0 };
+    C.reply = R; C.phase = "think"; setCallUi();
+    function emit(raw) {
+      var clean = cleanSpeech(raw);
+      if (!clean || !/[A-Za-zА-Яа-яЁё0-9]/.test(clean)) return;
+      var item = { raw: raw.trim(), clean: clean, startAt: null };
+      item.audio = callTts(clean, s, ctrl.signal);
+      item.audio.catch(function () {});
+      R.sentences.push(item); pump(R, s);
+    }
+    function onDelta(d) {
+      if (!d || R.dead) return;
+      R.acc += d; R.pend += d;
+      setCallSub(cleanSpeech(R.acc));
+      var cut;
+      while ((cut = nextCut(R.pend, false)) > 0) { emit(R.pend.slice(0, cut)); R.pend = R.pend.slice(cut); }
+    }
+    prefetchBalance(s).then(function () { return buildMessages(s); }).then(function (bm) {
+      if (R.dead) throw { aborted: true };
+      bm.messages.push({ role: "system", content: CALL_PROMPT });
+      return fetch(endpoint(s), {
+        method: "POST", signal: ctrl.signal, headers: headers(s),
+        body: JSON.stringify({ model: bm.vision ? s.vision : s.model, messages: bm.messages, stream: true, temperature: isNaN(s.temp) ? 0.9 : s.temp, max_tokens: 320 })
+      });
+    }).then(function (res) {
+      if (!res.ok) return res.text().then(function (tx) { var b = null; try { b = JSON.parse(tx); } catch (e) { b = tx; } throw { http: res.status, body: b }; });
+      return readStream(res, onDelta);
+    }).then(function () {
+      if (R.dead) return;
+      if (R.pend.trim()) { var rest = R.pend; R.pend = ""; var cut; while ((cut = nextCut(rest, true)) > 0 && cut < rest.length) { emit(rest.slice(0, cut)); rest = rest.slice(cut); } if (rest.trim()) emit(rest); }
+      if (!R.acc.trim()) throw { empty: true };
+      R.msg = { role: "assistant", content: R.acc.trim(), ts: Date.now(), via: "call" };
+      state.history.push(R.msg); saveHistory();
+      R.llmDone = true; afterSpend(); maybeSummarize(); maybeAutoBackup();
+      pump(R, s); checkReplyDone(R);
+    }).catch(function (e) {
+      if (R.dead || !C || C.closing || (e && (e.name === "AbortError" || e.aborted))) return;
+      R.dead = true; killSources(R); C.reply = null;
+      var msg = e && e.empty ? K.short + " промолчал: модель вернула пустой ответ." : callErrText(e, s, "Ответ не получился");
+      if (callFatal(e)) { endCall(msg); return; }
+      setCallSub(msg); refreshPhase(); maybeReply();
+    });
+  }
+  // озвучка по порядку: ждём аудио очередного предложения и ставим его сразу за предыдущим
+  function pump(R, s) {
+    if (R.pumping) return; R.pumping = true;
+    (function next() {
+      if (R.dead || !C || C.reply !== R) { R.pumping = false; return; }
+      var item = R.sentences[R.scheduled];
+      if (!item) { R.pumping = false; checkReplyDone(R); return; }
+      item.audio.then(function (buf) {
+        if (R.dead || !C) return;
+        var rate = Math.max(0.6, Math.min(1.6, s.rate || 1));
+        var src = C.ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(C.gain);
+        var t0 = Math.max(C.ctx.currentTime + 0.03, R.nextT);
+        src.start(t0); R.nextT = t0 + buf.duration / rate; item.startAt = t0;
+        R.sources.push(src); R.live++;
+        src.onended = function () { R.live--; checkReplyDone(R); };
+        R.ttsErrors = 0; R.scheduled++;
+        if (!R.playing) { R.playing = true; refreshPhase(); }
+        next();
+      }, function (e) {
+        if (R.dead || !C || (e && e.name === "AbortError")) return;
+        R.ttsErrors++; R.scheduled++; item.failed = true;
+        var msg = callErrText(e, s, "Озвучка не сработала");
+        if (callFatal(e) || R.ttsErrors >= 2) { endCall(msg + " Звонок завершён."); return; }
+        setCallSub(msg); next();
+      });
+    })();
+  }
+  function checkReplyDone(R) {
+    if (!C || R.dead || C.reply !== R) return;
+    if (R.llmDone && R.scheduled >= R.sentences.length && R.live <= 0) {
+      R.dead = true; C.reply = null; C.lastActive = Date.now();
+      renderAll(); refreshPhase(); maybeReply();
+    }
+  }
+  function killSources(R) {
+    R.sources.forEach(function (src) { try { src.onended = null; src.stop(); } catch (e) {} });
+    R.sources = []; R.live = 0;
+  }
+  // она заговорила (или звонок закончился): обрываем ответ и сохраняем в историю только то, что успели сказать
+  function interruptReply() {
+    var R = C && C.reply; if (!R) return;
+    R.dead = true; try { R.ctrl.abort(); } catch (e) {}
+    var now = C.ctx.currentTime + 0.05;
+    var spoken = R.sentences.filter(function (it) { return it.startAt !== null && it.startAt <= now; }).map(function (it) { return it.raw; }).join(" ").trim();
+    killSources(R);
+    var i = R.msg ? state.history.indexOf(R.msg) : -1;
+    if (spoken && R.msg) { if (spoken !== R.msg.content.trim()) R.msg.content = spoken + "…"; }
+    else if (spoken) { state.history.push({ role: "assistant", content: spoken + "…", ts: Date.now(), via: "call" }); }
+    else if (i >= 0) state.history.splice(i, 1);
+    saveHistory(); C.reply = null; C.phase = C.transcribing > 0 ? "transcribe" : "listen";
+  }
+  /* --- начало и конец звонка --- */
   function startCall() {
     if (call.on) { endCall(); return; }
     var s = getSettings();
     if (!readyToTalk(s)) { openSettings(true); return; }
-    if (!SR) { showError("В этом браузере нет распознавания речи. Звонок работает в Edge, Chrome и Safari.", false); return; }
-    unlockAudio(); stopSpeak(); hideError();
-    call.on = true; call.silent = 0;
-    document.body.classList.add("calling"); callBtn.classList.add("on"); $("call-bar").hidden = false;
-    listen();
+    if (isOR(s)) { showError("Звонок работает через ProxyAPI (распознавание и озвучка). Выбери его в настройках.", false); return; }
+    if (overLimit() && limitOverride !== today()) { showError("Лимит на сегодня (" + rub(s.dayLimit) + ") уже потрачен.", false); return; }
+    if (!callSupported()) { showError("В этом браузере нет записи голоса. Звонок работает в Safari на iPhone (iOS 14.3 и новее), Chrome и Edge.", false); return; }
+    if (call.starting) return;
+    call.starting = true;
+    hideError(); stopSpeak(); stopMic();
+    if (state.busy && state.abort) state.abort.abort();
+    unlockAudio();
+    var AC = window.AudioContext || window.webkitAudioContext, ctx;
+    try { ctx = new AC(); ctx.resume(); var b0 = ctx.createBuffer(1, 1, 22050), s0 = ctx.createBufferSource(); s0.buffer = b0; s0.connect(ctx.destination); s0.start(0); }
+    catch (e) { call.starting = false; showError("Не получилось включить звук в этом браузере.", false); return; }
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (stream) {
+      call.starting = false;
+      var analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      var gain = ctx.createGain(); gain.gain.value = 1; gain.connect(ctx.destination);
+      C = { ctx: ctx, stream: stream, analyser: analyser, td: new Uint8Array(analyser.fftSize), gain: gain, mime: pickMime(), rec: null, chunks: [], recStart: 0,
+        phase: "listen", inSpeech: false, loudSince: 0, speechStart: 0, lastVoice: 0, floor: 0.01, muted: false, reply: null, transcribing: 0, awaitReply: false,
+        sttErrors: 0, t0: Date.now(), lastActive: Date.now(), closing: false };
+      call.on = true;
+      $("call-portrait").src = K.portrait; $("call-name").textContent = K.short;
+      $("call-hero").textContent = "Ты: " + userName();
+      callMuteBtn.classList.remove("on"); callMuteBtn.setAttribute("aria-pressed", "false");
+      callTimerEl.textContent = "0:00"; setCallSub("");
+      document.body.classList.add("calling"); callBtn.classList.add("on"); callEl.hidden = false; setCallUi();
+      stream.getAudioTracks().forEach(function (t) { t.onended = function () { endCall("Микрофон отключился. Звонок завершён."); }; });
+      if (!startRecorder()) return;
+      C.vadIv = setInterval(vadTick, 40);
+      C.timerIv = setInterval(function () { if (C) callTimerEl.textContent = fmtDur(Date.now() - C.t0); }, 500);
+      C.onVis = function () {
+        if (!C || document.hidden) return;
+        try { if (C.ctx.state !== "running") C.ctx.resume(); } catch (e) {}
+        try { if (navigator.wakeLock && !C.wake) navigator.wakeLock.request("screen").then(function (w) { C.wake = w; w.addEventListener("release", function () { if (C) C.wake = null; }); }).catch(function () {}); } catch (e) {}
+      };
+      document.addEventListener("visibilitychange", C.onVis); C.onVis();
+    }).catch(function (e) {
+      call.starting = false;
+      try { ctx.close(); } catch (x) {}
+      showError(micErrorText(e), false);
+    });
   }
   function endCall(msg) {
-    if (!call.on) return;
-    call.on = false;
-    stopMic(); stopSpeak();
-    document.body.classList.remove("calling"); callBtn.classList.remove("on"); $("call-bar").hidden = true;
-    statusEl.textContent = K.status;
+    if (!call.on || !C) return;
+    var c = C; c.closing = true; call.on = false;
+    clearInterval(c.vadIv); clearInterval(c.timerIv);
+    try { interruptReply(); } catch (e) {}
+    try { if (c.rec && c.rec.state !== "inactive") { c.rec.ondataavailable = null; c.rec.stop(); } } catch (e) {}
+    try { c.stream.getTracks().forEach(function (t) { t.onended = null; t.stop(); }); } catch (e) {}
+    try { c.ctx.close(); } catch (e) {}
+    try { if (c.wake) c.wake.release(); } catch (e) {}
+    document.removeEventListener("visibilitychange", c.onVis);
+    callEl.hidden = true; callEl.className = "call-screen";
+    document.body.classList.remove("calling"); callBtn.classList.remove("on");
+    C = null; statusEl.textContent = K.status;
+    saveHistory(); renderAll(); afterSpend();
+    toast("Звонок завершён · " + fmtDur(Date.now() - c.t0) + ". Разговор сохранён в переписке.");
     if (msg) showError(msg, false);
   }
   callBtn.addEventListener("click", startCall);
-  $("call-end").addEventListener("click", function () { endCall(); });
+  $("call-hang").addEventListener("click", function () { endCall(); });
+  callMuteBtn.addEventListener("click", function () {
+    if (!C) return;
+    C.muted = !C.muted;
+    C.stream.getAudioTracks().forEach(function (t) { t.enabled = !C.muted; });
+    callMuteBtn.classList.toggle("on", C.muted); callMuteBtn.setAttribute("aria-pressed", C.muted ? "true" : "false");
+    if (C.muted && C.inSpeech) endSpeech(Date.now());
+    setCallUi();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && call.on && !callEl.hidden) endCall(); });
 
   /* ================= фото ================= */
   function resizeImage(src, max, quality) {
@@ -1157,35 +1514,58 @@
   chatEl.addEventListener("drop", function (e) { e.preventDefault(); var f = e.dataTransfer.files && e.dataTransfer.files[0]; setAttach(f); });
 
   /* ================= рисунок сцены ================= */
+  function drawErrorText(e, s, stage) {
+    var where = stage === "prompt" ? "Не удалось составить описание сцены" : stage === "save" ? "Картинка нарисовалась, но не сохранилась" : "Сервис рисования ответил ошибкой";
+    if (e && e.http) {
+      var raw = apiErrorText(e.body);
+      return "Рисунок не получился. " + where + " (" + serviceName(s) + ", код " + e.http + (e.model ? ", модель " + e.model : "") + "): " +
+        friendlyError(e.http, e.body, null, s) + (raw && friendlyError(e.http, e.body, null, s).indexOf(raw) < 0 ? " Ответ сервиса: «" + raw + "»" : "");
+    }
+    if (e && e.empty) return "Рисунок не получился. " + where + ": пришёл пустой ответ" + (e.model ? " от модели " + e.model : "") + ". Попробуй ещё раз.";
+    if (e && e.timeout) return "Рисунок не получился. " + where + ": ответа нет дольше " + Math.round(e.timeout / 1000) + " секунд. Попробуй ещё раз.";
+    if (e && e.badImage) return "Рисунок не получился. Сервис вернул данные, которые не открываются как картинка.";
+    if (e && (e.name === "TypeError" || e.name === "AbortError")) return "Рисунок не получился. Нет связи с " + serviceName(s) + " или запрос оборвался. Проверь интернет и попробуй ещё раз.";
+    return "Рисунок не получился. " + where + (e && e.message ? ": " + String(e.message).slice(0, 200) : "") + ".";
+  }
+  function withTimeout(promise, ms) {
+    var t;
+    return Promise.race([promise, new Promise(function (_, rej) { t = setTimeout(function () { rej({ timeout: ms }); }, ms); })]).then(
+      function (v) { clearTimeout(t); return v; }, function (e) { clearTimeout(t); throw e; });
+  }
   function drawScene() {
     var s = getSettings();
-    if (state.busy) return;
+    if (state.busy) { showError("Подожди, пока закончится текущий ответ, и нажми «Нарисовать сцену» ещё раз.", false); return; }
     if (!readyToTalk(s)) { openSettings(true); return; }
     if (isOR(s)) { showError("Рисунки работают через ProxyAPI или другой сервис с генерацией картинок. Выбери его в настройках.", false); return; }
     var recent = state.history.slice(-8).filter(function (m) { return !isArt(m) && m.content; });
     if (!recent.length) { showError("Пока нечего рисовать: сначала поговорите.", false); return; }
     setBusy(true); hideError(); showTyping(true, "рисует сцену…");
     var transcript = recent.map(function (m) { return (m.role === "user" ? userName() + ": " : K.short + ": ") + m.content; }).join("\n");
+    var heroLook = heroDesc(activeHero()) || (heroGender(activeHero()) === "m" ? "молодой мужчина, внешность не уточнена — покажи его со спины или в полуобороте, в тени" : "молодая женщина, внешность не уточнена — покажи её со спины или в полуобороте, в тени");
     var prompt =
       "Составь описание картинки для нейросети-художника по последнему моменту этой ролевой сцены. Пиши по-английски, одним абзацем, 60–110 слов, только описание, без вступлений.\n" +
       "Стиль: " + K.artStyle + ".\n" +
       K.short + ": " + K.appearance + "\n" +
-      userName() + ": " + (heroDesc(activeHero()) || (heroGender(activeHero()) === "m" ? "молодой мужчина, внешность не уточнена — покажи его со спины или в полуобороте, в тени" : "молодая женщина, внешность не уточнена — покажи её со спины или в полуобороте, в тени")) + "\n" +
+      userName() + ": " + heroLook + "\n" +
       "Покажи обстановку, позы, свет и настроение момента. Без текста и надписей на картинке. Без наготы и откровенных сцен: если момент интимный, передай его через взгляды, руки, близость и свет.\n\n" +
       "Сцена:\n" + transcript;
-    var caption = "";
+    // запасное описание, если модель текста ничего не вернула
+    var fallback = K.artStyle + ". " + K.short + ": " + K.appearance + ". " + userName() + ": " + heroLook + ". Scene: " +
+      recent.slice(-3).map(function (m) { return m.content; }).join(" ").replace(/\s+/g, " ").slice(0, 700) + ". No text, no nudity.";
+    var caption = "", stage = "prompt", imgModel = fixImageModel(s.imgModel);
     complete(s, prompt, 400, 0.7).then(function (p) {
-      if (!p) throw { empty: true };
-      caption = p;
-      // если модель отказывает, пробуем следующую из списка
-      var models = [s.imgModel].concat(IMAGE_FALLBACKS).filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+      caption = p || fallback;
+      stage = "image";
+      var models = [imgModel].concat(IMAGE_FALLBACKS).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).slice(0, 3);
       var tryModel = function (k, lastErr) {
-        if (k >= models.length) throw lastErr || { empty: true };
+        if (k >= models.length) throw lastErr || { empty: true, model: imgModel };
         if (k > 0) statusEl.textContent = "рисует сцену… (" + models[k].split("/").pop() + ")";
-        return fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify({ model: models[k], prompt: p, size: "1024x1024", n: 1 }) }).then(function (res) {
-          if (!res.ok) return res.json().catch(function () { return null; }).then(function (body) {
+        return withTimeout(fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify({ model: models[k], prompt: caption, size: "1024x1024", n: 1 }) }), 150000).then(function (res) {
+          if (!res.ok) return res.text().then(function (t) {
+            var body = null; try { body = JSON.parse(t); } catch (e) { body = t; }
             var err = { http: res.status, body: body, model: models[k] };
-            if (res.status === 401 || res.status === 402) throw err;
+            // ключ, баланс и модерацию повторять другой моделью нельзя: серия отказов модерации ставит ключ на паузу
+            if (res.status === 401 || res.status === 402 || /moderation|safety|policy|content/i.test(apiErrorText(body))) throw err;
             return tryModel(k + 1, err);
           });
           return res.json().then(function (j) {
@@ -1193,18 +1573,22 @@
             if (!d || (!d.b64_json && !d.url)) return tryModel(k + 1, { empty: true, model: models[k] });
             return j;
           });
-        }, function (e) { return tryModel(k + 1, e); });
+        }, function (e) { return tryModel(k + 1, e && e.timeout ? { timeout: e.timeout } : e); });
       };
       return tryModel(0);
+    }).catch(function (e) {
+      if (stage === "prompt" && e && e.http) e.stagePrompt = true;
+      throw e;
     }).then(function (j) {
       var d = j && j.data && j.data[0];
-      if (!d) throw { empty: true };
-      if (d.b64_json) return "data:image/png;base64," + d.b64_json;
+      if (!d) throw { empty: true, model: imgModel };
+      if (d.b64_json) return "data:image/" + (j.output_format || "png") + ";base64," + d.b64_json;
       if (d.url) return fetch(d.url).then(function (r) { return r.blob(); }).then(function (b) { return readFile(b); });
-      throw { empty: true };
+      throw { empty: true, model: imgModel };
     }).then(function (data) {
-      return resizeImage(data, 1024, 0.9);
+      return resizeImage(data, 1024, 0.9).catch(function () { throw { badImage: true }; });
     }).then(function (jpg) {
+      stage = "save";
       var id = newId("art");
       return mediaPut(id, jpg).then(function () {
         state.history.push({ role: "assistant", kind: "art", media: id, content: "", prompt: caption, ts: Date.now() });
@@ -1214,8 +1598,8 @@
       showTyping(false); setBusy(false); renderAll(); afterSpend();
     }).catch(function (e) {
       showTyping(false); setBusy(false); renderAll(); afterSpend();
-      if (e && e.http) showError("Рисунок не получился (" + (e.model || s.imgModel) + ", код " + e.http + "): " + friendlyError(e.http, e.body, null, s), false, { label: "Ещё раз", fn: drawScene });
-      else showError("Рисунок не получился. Попробуй ещё раз или выбери другую модель для рисунков в настройках.", false, { label: "Ещё раз", fn: drawScene });
+      try { console.warn("drawScene failed", stage, e); } catch (x) {}
+      showError(drawErrorText(e, s, e && e.stagePrompt ? "prompt" : stage), false, { label: "Ещё раз", fn: drawScene });
     });
   }
   $("btn-draw").addEventListener("click", drawScene);
@@ -1555,13 +1939,111 @@
       list.appendChild(row);
     });
   }
-  function newStory() {
-    var name = $("new-story").value.trim() || ("История " + (getStories().length + 1));
-    var id = newId("s"), a = getStories(); a.push({ id: id, name: name, created: Date.now() }); setStories(a);
-    $("new-story").value = "";
-    switchStory(id); storiesEl.hidden = true; inputEl.focus();
+  /* ================= отношения между историями ================= */
+  // При «Новой истории» отношения (близость, доверие, прозвища, недосказанное) переходят в новую историю
+  // такими, какими были в конце прежней, а сюжет и обстановка начинаются заново. Запись своя для персонажа и героя.
+  var REL_KEEP_MAX = 1800;
+  function relKey(heroId) { return CP + "relation." + (heroId || "me"); }
+  function relCarryOn() { return lsGet(CP + "relCarry", "1") !== "0"; }
+  function getRel(heroId) { var r = jget(relKey(heroId), null); return r && typeof r.text === "string" && r.text.trim() ? r : null; }
+  function relationFor() {
+    if (!relCarryOn()) return null;
+    var r = getRel(activeHero().id);
+    if (!r) return null;
+    if (r.from && r.from.indexOf(state.story) >= 0) return null;   // в самих прежних историях это и так видно из переписки
+    return r;
   }
-  $("btn-stories").addEventListener("click", function () { renderStories(); storiesEl.hidden = false; });
+  function relPrompt(r) {
+    var h = activeHero();
+    return "\n\nОТНОШЕНИЯ, КОТОРЫЕ СЛОЖИЛИСЬ В ПРОШЛЫХ ИСТОРИЯХ (" + K.nameGen + " и " + h.name + "):\n" + r.text.trim() +
+      "\nЭто состояние ваших отношений на конец прошлых историй. Оно продолжается: помни близость, доверие, прозвища, привычки и недосказанное, веди себя с ней так, как они сложились. " +
+      "Но сюжет, место действия и ситуация в этой истории НОВЫЕ: не пересказывай прежний сюжет, не возвращайся к его событиям и местам, пока она сама о них не заговорит, и не считай эту историю продолжением прежней.";
+  }
+  function heroesInHistory(hist) {
+    var cnt = {};
+    hist.forEach(function (m) { if (m.role === "user" && !isArt(m) && m.content) { var id = m.hero || "me"; cnt[id] = (cnt[id] || 0) + 1; } });
+    return Object.keys(cnt).filter(function (id) { return cnt[id] >= 3 && getHero(id); }).sort(function (a, b) { return cnt[b] - cnt[a]; }).slice(0, 2);
+  }
+  function relSummarize(s, heroId, hist, plot, oldRel) {
+    var h = getHero(heroId) || activeHero();
+    var tail = hist.filter(function (m) { return !isArt(m) && m.content; }).slice(-70);
+    var transcript = tail.map(function (m) {
+      var who = m.role === "user" ? ((getHero(m.hero || "me") || h).name) : K.short;
+      return who + ": " + String(m.content).replace(/\s+/g, " ").slice(0, 450);
+    }).join("\n");
+    var prompt =
+      "Ты ведёшь короткую запись об ОТНОШЕНИЯХ между двумя героями ролевой истории: " + K.nameGen + " и " + h.name + (h.pronouns ? " (" + h.pronouns + ")" : "") + ". " +
+      "Ниже прежняя запись (может быть пустой), краткий сюжет только что законченной истории и её концовка. Перепиши запись ЦЕЛИКОМ так, чтобы она описывала отношения в КОНЦЕ этой истории и сохраняла всё важное из прежней записи.\n" +
+      "Пиши по-русски, короткими пунктами, не длиннее 220 слов, строго по плану:\n" +
+      "1) Кто они друг другу сейчас.\n2) Близость и доверие: насколько они близки, что было между ними (без графических подробностей), кто кому что позволяет.\n" +
+      "3) Ключевые события, повлиявшие на отношения (по одному короткому предложению каждое, это не пересказ сюжета).\n4) Прозвища, обращения, привычки, ритуалы, шутки.\n" +
+      "5) Нерешённые чувства, обиды, обещания, недосказанное.\n6) Как " + K.short + " относится к " + h.name + " и каким тоном с ней говорит.\n" +
+      "Ничего не выдумывай, не пересказывай сюжет, не пиши названия мест и имена второстепенных героев без необходимости.\n\n" +
+      "ПРЕЖНЯЯ ЗАПИСЬ:\n" + (oldRel ? oldRel.text : "(пусто)") + "\n\nСЮЖЕТ ЗАКОНЧЕННОЙ ИСТОРИИ:\n" + (plot && plot.trim() ? plot.trim() : "(не записан)") + "\n\nКОНЦОВКА ПЕРЕПИСКИ:\n" + transcript;
+    return Promise.race([complete(s, prompt, 750, 0.3), new Promise(function (_, rej) { setTimeout(function () { rej({ timeout: true }); }, 45000); })]);
+  }
+  function renderRel() {
+    var box = $("rel-box"); if (!box) return;
+    var h = activeHero(), r = getRel(h.id);
+    $("rel-carry").checked = relCarryOn();
+    $("rel-title").textContent = "Отношения: " + K.short + " и " + h.name;
+    var txt = $("rel-text");
+    if (r) {
+      txt.textContent = r.text.trim();
+      $("rel-meta").textContent = "Обновлено " + new Date(r.ts || Date.now()).toLocaleDateString("ru-RU") + (r.count ? ", из историй: " + r.count : "") + ". Это переходит в каждую новую историю.";
+    } else {
+      txt.textContent = "";
+      $("rel-meta").textContent = "Пока ничего не перенесено. Запись появится, когда ты начнёшь новую историю после разговора с " + K.forms.ins + ".";
+    }
+    $("rel-show").hidden = !r; $("rel-reset").hidden = !r; txt.hidden = !r;
+    txt.classList.add("clamp");
+    $("rel-show").textContent = "Показать целиком";
+  }
+  $("rel-carry").addEventListener("change", function () { lsSet(CP + "relCarry", this.checked ? "1" : "0"); });
+  $("rel-show").addEventListener("click", function () { var t = $("rel-text"); var c = t.classList.toggle("clamp"); this.textContent = c ? "Показать целиком" : "Свернуть"; });
+  $("rel-reset").addEventListener("click", function () {
+    var h = activeHero();
+    confirmBox("Сбросить отношения?", "Новые истории начнутся без памяти о том, как сложились отношения между " + K.forms.ins + " и " + h.name + ". Прежние переписки не пострадают.", "Сбросить", function () {
+      lsDel(relKey(h.id)); renderRel(); toast("Отношения сброшены.");
+    });
+  });
+  var relBusy = false;
+  function newStory() {
+    if (relBusy) return;
+    var name = $("new-story").value.trim() || ("История " + (getStories().length + 1));
+    var oldId = state.story, oldHist = state.history.slice(), oldPlot = getPlot();
+    function create(note) {
+      var id = newId("s"), a = getStories(); a.push({ id: id, name: name, created: Date.now() }); setStories(a);
+      $("new-story").value = "";
+      switchStory(id); storiesEl.hidden = true; inputEl.focus();
+      if (note) toast(note, 9000);
+    }
+    var heroIds = relCarryOn() ? heroesInHistory(oldHist) : [];
+    var s = getSettings();
+    if (!heroIds.length) { create(relCarryOn() && getRel(activeHero().id) ? "Новая история началась. Отношения с прошлых историй продолжаются (их можно сбросить в «Историях»)." : ""); return; }
+    if (!readyToTalk(s) || isOR(s)) { create("Новая история началась. Отношения не обновлены: нужен ключ ProxyAPI. Если запись уже была, она продолжается."); return; }
+    relBusy = true; $("btn-newstory").disabled = true;
+    var wait = $("story-wait"); wait.hidden = false; wait.textContent = "Переношу отношения из прошлой истории…";
+    var done = 0, failed = [];
+    heroIds.reduce(function (p, hid) {
+      return p.then(function () {
+        var old = getRel(hid);
+        return relSummarize(s, hid, oldHist, oldPlot, old).then(function (text) {
+          text = String(text || "").trim().slice(0, REL_KEEP_MAX);
+          if (text.length < 40) throw { empty: true };
+          var from = ((old && old.from) || []).concat([oldId]).filter(function (x, i, arr) { return arr.indexOf(x) === i; });
+          jset(relKey(hid), { text: text, ts: Date.now(), from: from, count: from.length });
+          done++;
+        }).catch(function (e) { failed.push(hid); });
+      });
+    }, Promise.resolve()).then(function () {
+      relBusy = false; $("btn-newstory").disabled = false; wait.hidden = true;
+      var note = done ? "Новая история началась. Отношения перенесены из прошлой, сюжет новый." + (failed.length ? " Для одного героя обновить не вышло, у него осталась прежняя запись." : "")
+        : "Новая история началась. Отношения обновить не получилось" + (getRel(activeHero().id) ? ", продолжаются по прежней записи." : ".") + " Можно попробовать снова позже.";
+      create(note); renderRel();
+    });
+  }
+  $("btn-stories").addEventListener("click", function () { renderStories(); renderRel(); storiesEl.hidden = false; });
   $("stories-close").addEventListener("click", function () { storiesEl.hidden = true; });
   $("btn-newstory").addEventListener("click", newStory);
   $("new-story").addEventListener("keydown", function (e) { if (e.key === "Enter") newStory(); });
@@ -1722,7 +2204,7 @@
   $("f-pro").addEventListener("change", function () { if (this.checked) askNotify(); });
   function openSettings(first) {
     var s = getSettings();
-    $("f-tts").value = s.ttsMode; $("f-ttsvoice").value = s.ttsVoice; $("f-ttsmodel").value = s.ttsModel; syncTtsBox();
+    $("f-tts").value = s.ttsMode; $("f-ttsvoice").value = s.ttsVoice; $("f-ttsmodel").value = s.ttsModel; $("f-sttmodel").value = s.sttModel; syncTtsBox();
     $("f-pro").checked = s.pro; $("f-pro-hours").value = s.proHours; $("f-pro-max").value = s.proMax;
     $("f-pro-from").value = isNaN(s.proFrom) ? 23 : s.proFrom; $("f-pro-to").value = isNaN(s.proTo) ? 9 : s.proTo; $("f-letters-auto").checked = s.lettersAuto;
     datesDraft = JSON.parse(JSON.stringify(getDates())); renderDates();
@@ -1749,7 +2231,7 @@
     if (prov === "custom" && !/^https?:\/\//i.test(url)) { formMsg.hidden = false; formMsg.textContent = "Впиши адрес сервиса целиком, начиная с http:// или https://."; fUrl.focus(); return; }
     var keyChanged = key !== lsGet(LS.key, "");
     lsSet(LS.provider, prov); lsSet(LS.url, url); lsSet(LS.key, key);
-    lsSet(LS.model, model || K.defaultModel); lsSet(LS.vision, fVision.value.trim() || DEFAULT_VISION); lsSet(LS.imgModel, fImg.value.trim() || DEFAULT_IMAGE);
+    lsSet(LS.model, model || K.defaultModel); lsSet(LS.vision, fVision.value.trim() || DEFAULT_VISION); lsSet(LS.imgModel, fixImageModel(fImg.value));
     lsSet(LS.notes, fNotes.value);
     if (fPersona.value.trim() && fPersona.value !== getPersona()) lsSet(LS.persona, fPersona.value);
     lsSet(LS.temp, String(num(fTemp.value, 0.9, 0, 1.5))); lsSet(LS.hist, String(Math.round(num(fHist.value, 40, 4, 200))));
@@ -1757,7 +2239,7 @@
     lsSet(LS.voice, fVoice.value); lsSet(LS.autoVoice, fAuto.checked ? "1" : "0"); lsSet(LS.rate, String(num(fRate.value, 1, 0.5, 2))); lsSet(LS.pitch, String(num(fPitch.value, 0.7, 0.1, 1.5)));
     lsSet(LS.micSend, fMicSend.checked ? "1" : "0"); lsSet(LS.volume, fVol.value);
     lsSet(LS.dayLimit, String(num(fLimit.value, 0, 0, 100000))); lsSet(LS.autoBackup, fAutoB.checked ? "1" : "0");
-    lsSet(LS.ttsMode, $("f-tts").value); lsSet(LS.ttsVoice, $("f-ttsvoice").value); lsSet(LS.ttsModel, $("f-ttsmodel").value.trim() || "openai/gpt-4o-mini-tts");
+    lsSet(LS.ttsMode, $("f-tts").value); lsSet(LS.ttsVoice, $("f-ttsvoice").value); lsSet(LS.ttsModel, $("f-ttsmodel").value.trim() || "openai/gpt-4o-mini-tts"); lsSet(LS.sttModel, $("f-sttmodel").value.trim() || "openai/gpt-4o-mini-transcribe");
     lsSet(LS.pro, $("f-pro").checked ? "1" : "0"); lsSet(LS.proHours, String(num($("f-pro-hours").value, 4, 1, 72))); lsSet(LS.proMax, String(Math.round(num($("f-pro-max").value, 2, 1, 6))));
     lsSet(LS.proFrom, String(Math.round(num($("f-pro-from").value, 23, 0, 23)))); lsSet(LS.proTo, String(Math.round(num($("f-pro-to").value, 9, 0, 23))));
     lsSet(LS.lettersAuto, $("f-letters-auto").checked ? "1" : "0");
@@ -2033,5 +2515,5 @@
     }, 1500);
   }
 
-  window.__kairen = { char: CH.id, prefix: CP, K: K, switchChar: switchChar, state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow, proCheck: proCheck, requestLetter: requestLetter, datesPrompt: datesPrompt, startCall: startCall, endCall: endCall };
+  window.__kairen = { callState: function () { return C; }, relationFor: relationFor, getRel: getRel, char: CH.id, prefix: CP, K: K, switchChar: switchChar, state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow, proCheck: proCheck, requestLetter: requestLetter, datesPrompt: datesPrompt, startCall: startCall, endCall: endCall };
 })();

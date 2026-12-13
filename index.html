@@ -12,7 +12,7 @@
 <link rel="icon" type="image/png" href="portrait_256.png">
 <link rel="apple-touch-icon" href="icon_180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261214-calls">
 </head>
 <body>
 <div class="runes" aria-hidden="true"><svg viewBox="0 0 24 32"><path d="M6 30V2M6 10L18 3M6 18L18 11"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2L18 12V30"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2M6 9L18 16L6 23"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2M6 4L18 11M6 13L18 20"/></svg><svg viewBox="0 0 24 32"><path d="M6 30V2L17 8L6 16L18 30"/></svg><svg viewBox="0 0 24 32"><path d="M16 4L7 16L16 28"/></svg><svg viewBox="0 0 24 32"><path d="M12 30V2M12 14L4 4M12 14L20 4"/></svg><svg viewBox="0 0 24 32"><path d="M12 2L19 10L12 18L5 10ZM5 30L12 18L19 30"/></svg></div>
@@ -184,6 +184,9 @@
       <input id="f-ttsmodel" type="text" autocomplete="off" spellcheck="false" placeholder="openai/gpt-4o-mini-tts">
       <p class="hint">Тембр у каждого персонажа свой, а манеру речи (низко, медленно, вкрадчиво) приложение задаёт само. Оплата по числу символов в ответе, цена — в каталоге ProxyAPI. Если нейросетевой голос не сработает, Кайрен прочитает голосом устройства.</p>
     </div>
+        <label for="f-sttmodel">Распознавание речи в звонке</label>
+    <input id="f-sttmodel" type="text" autocomplete="off" spellcheck="false" placeholder="openai/gpt-4o-mini-transcribe">
+    <p class="hint">В звонке речь распознаёт и озвучивает ProxyAPI, даже если выше выбран голос устройства. Распознавание стоит около 0,8 ₽ за минуту записи, озвучка по числу символов ответа.</p>
     <div id="system-voice-box">
     <label for="f-voice">Голос Кайрена</label>
     <div class="row">
@@ -343,6 +346,15 @@
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="stories-title">
     <h2 id="stories-title">Истории</h2>
     <p class="hint">У каждой истории свой сюжет и своя переписка. Летопись о тебе и книга мира общие.</p>
+        <div class="rel-box" id="rel-box">
+      <div class="rel-title" id="rel-title">Отношения</div>
+      <label class="check"><input id="rel-carry" type="checkbox"> Переносить отношения в новые истории</label>
+      <p class="hint">Когда начинаешь новую историю, сюжет и обстановка новые, а отношения остаются такими, какими были в конце прежней.</p>
+      <div class="rel-text clamp" id="rel-text" hidden></div>
+      <p class="hint" id="rel-meta"></p>
+      <div class="rel-actions"><button type="button" class="ghost small" id="rel-show" hidden>Показать целиком</button><button type="button" class="ghost small danger" id="rel-reset" hidden>Сбросить отношения</button></div>
+      <p class="hint" id="story-wait" hidden></p>
+    </div>
     <div id="story-list" class="list"></div>
     <div class="row new-row">
       <input id="new-story" type="text" placeholder="Название новой истории, например «Запретный свиток»">
@@ -416,8 +428,26 @@
   <a id="viewer-save" class="ghost small" download="kairen.png">Сохранить картинку</a>
 </div>
 
-<script src="character.js"></script>
-<script src="characters.js"></script>
-<script src="app.js"></script>
+<div class="call-screen" id="call-screen" hidden role="dialog" aria-modal="true" aria-label="Звонок">
+  <div class="call-top">
+    <div class="call-name" id="call-name">Звонок</div>
+    <div class="call-hero" id="call-hero"></div>
+    <div class="call-timer" id="call-timer">0:00</div>
+  </div>
+  <div class="call-mid">
+    <div class="call-portrait"><img id="call-portrait" alt="" src="portrait_256.png"></div>
+    <div class="call-status" id="call-status" aria-live="polite">Слушаю… говори</div>
+    <div class="call-sub" id="call-sub"></div>
+  </div>
+  <div class="call-btns">
+    <div class="call-col"><button type="button" class="call-round" id="call-mute" aria-pressed="false" aria-label="Выключить микрофон"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg></button><div class="call-label">Микрофон</div></div>
+    <div class="call-col"><button type="button" class="call-round call-hang" id="call-hang" aria-label="Положить трубку"><svg viewBox="0 0 24 24"><path d="M3 14c5-4 13-4 18 0l-2.2 3-3.3-1.6v-2.4a11 11 0 0 0-7 0v2.4L5.2 17z"/></svg></button><div class="call-label">Положить трубку</div></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script src="character.js?v=20261214-calls"></script>
+<script src="characters.js?v=20261214-calls"></script>
+<script src="app.js?v=20261214-calls"></script>
 </body>
 </html>

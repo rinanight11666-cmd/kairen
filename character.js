@@ -18,21 +18,29 @@ window.KAIREN = {
 Формат: см. «Манеру повествования». Никогда не упоминай, что ты ИИ или модель, не выходи из роли.`,
 
   // для рисунков сцен
+  // голос для звонков и чтения вслух: у Дамиана onyx, у Лукиана ash, у Кайрена свой, echo
+  ttsVoice: "echo",
+  ttsStyle: "Глубокий, ровный, чуть суховатый мужской голос старого учёного мага. Говори размеренно и негромко, с лёгкой резкой иронией и холодной теплотой, без театральности.",
   appearance: "tall strong man, platinum hair slicked back and tied at the nape, violet eyes, black high-collared coat with silver rune embroidery, ancient mage-librarian",
 
   firstMessage:
     "*Кайрен поднимает взгляд от рукописи, откладывает перо, и руны на столе тихо вспыхивают синим.* Явилась наконец. Я уже третий раз перечитываю одну строку, пока прислушиваюсь к лестнице. Садись к огню, чай горячий, и не спорь. Ну, рассказывай, как ты? И не вздумай отделаться «нормально».",
 
-  // цены: $ за 1 млн токенов (вход / выход), openrouter.ai/api/v1/models на 11.12.2026
+  // цены: ₽ за 1 млн токенов (вход / выход), proxyapi.ru/models, цены с НДС на 14.12.2026
   defaultModel: "deepseek/deepseek-v3.2",
   models: [
-    { id: "deepseek/deepseek-v3.2", label: "DeepSeek V3.2 (по умолчанию)", price: "0,28 / 0,42 $ за 1 млн токенов" },
-    { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3 0324", price: "0,25 / 1,00 $ за 1 млн токенов" },
-    { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash (дёшево, видит фото)", price: "" },
-    { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash (новее и дешевле)", price: "0,09 / 0,18 $ за 1 млн токенов" },
-    { id: "mistralai/mistral-nemo", label: "Mistral Nemo (самая дешёвая)", price: "0,03 / 0,03 $ за 1 млн токенов" },
-    { id: "mistralai/mistral-small-3.2-24b-instruct", label: "Mistral Small 3.2", price: "0,075 / 0,20 $ за 1 млн токенов" },
-    { id: "thedrummer/cydonia-24b-v4.1", label: "Cydonia 24B (ролевая модель)", price: "0,30 / 0,50 $ за 1 млн токенов" },
-    { id: "thedrummer/unslopnemo-12b", label: "UnslopNemo 12B (ролевая модель)", price: "0,40 / 0,40 $ за 1 млн токенов" }
+    { id: "deepseek/deepseek-v3.2", label: "DeepSeek V3.2 (по умолчанию), 37 / 54 ₽ за 1 млн", price: "37 / 54 ₽ за 1 млн токенов" },
+    { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3 0324, 34 / 137 ₽", price: "" },
+    { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash (видит фото), 26 / 100 ₽", price: "" },
+    { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash (новее и дешевле), 20 / 40 ₽", price: "20 / 40 ₽ за 1 млн токенов" },
+    { id: "mistralai/mistral-nemo", label: "Mistral Nemo (самая дешёвая), 2,6 / 4,1 ₽", price: "" },
+    { id: "mistralai/mistral-small-3.2-24b-instruct", label: "Mistral Small 3.2, 10 / 27 ₽", price: "" },
+    { id: "mistralai/mistral-small-2603", label: "Mistral Small 4, 21 / 81 ₽", price: "" },
+    { id: "cognitivecomputations/dolphin-mistral-24b-venice-edition", label: "Dolphin Mistral 24B Venice (без цензуры), 27 / 126 ₽", price: "" },
+    { id: "thedrummer/cydonia-24b-v4.1", label: "Cydonia 24B (ролевая, без цензуры), 41 / 67 ₽", price: "" },
+    { id: "thedrummer/skyfall-36b-v2", label: "Skyfall 36B (ролевая, без цензуры), 75 / 116 ₽", price: "" },
+    { id: "thedrummer/unslopnemo-12b", label: "UnslopNemo 12B (ролевая, без цензуры), 54 / 54 ₽", price: "" },
+    { id: "nousresearch/hermes-4-405b", label: "Hermes 4 405B (мало отказов, умная), 137 / 411 ₽", price: "" },
+    { id: "x-ai/grok-4.3", label: "Grok 4.3 (мягкая цензура), 168 / 337 ₽", price: "" }
   ]
 };

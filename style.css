@@ -321,3 +321,43 @@ body.calling #btn-mic,body.calling #btn-attach{opacity:.35;pointer-events:none}
 .date-item input[type=text]{flex:1 1 140px}
 .date-item label.check{margin:0}
 .actions .ghost:disabled{opacity:.6}
+
+/* звонок: полноэкранный экран */
+.call-screen{position:fixed;left:0;top:0;right:0;bottom:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:space-between;
+  padding:calc(env(safe-area-inset-top,0px) + 30px) 20px calc(env(safe-area-inset-bottom,0px) + 34px);height:100vh;height:100dvh;
+  background:radial-gradient(900px 600px at 50% 18%,var(--rune-soft),transparent 62%),linear-gradient(180deg,var(--bg1),var(--bg0));color:var(--silver);--lvl:0}
+.call-screen[hidden]{display:none}
+.call-top{text-align:center}
+.call-name{font-size:26px;font-weight:600;letter-spacing:.3px}
+.call-hero{font-size:13px;color:var(--silver-dim);margin-top:2px}
+.call-timer{font-variant-numeric:tabular-nums;color:var(--silver-dim);margin-top:8px;font-size:16px}
+.call-mid{display:flex;flex-direction:column;align-items:center;gap:20px;width:100%;max-width:440px;flex:1;justify-content:center;min-height:0}
+.call-portrait{position:relative;width:min(58vw,240px);aspect-ratio:1/1;border-radius:50%;flex:none}
+.call-portrait img{position:relative;z-index:1;display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:2px solid var(--rune-soft);background:var(--bg2)}
+.call-portrait::before,.call-portrait::after{content:"";position:absolute;left:-10px;top:-10px;right:-10px;bottom:-10px;border-radius:50%;border:2px solid var(--rune);opacity:0}
+.call-state-listen .call-portrait::before{opacity:.18;transform:scale(calc(1 + var(--lvl) * .1));transition:transform .08s linear}
+.call-state-speak .call-portrait::before{animation:call-ring 1.7s ease-out infinite}
+.call-state-speak .call-portrait::after{animation:call-ring 1.7s ease-out .85s infinite}
+.call-state-think .call-portrait img,.call-state-transcribe .call-portrait img{animation:call-breathe 1.6s ease-in-out infinite}
+.call-screen.muted .call-portrait img{filter:grayscale(.6)}
+@keyframes call-ring{0%{opacity:.75;transform:scale(1)}100%{opacity:0;transform:scale(1.32)}}
+@keyframes call-breathe{50%{filter:brightness(.75)}}
+.call-status{font-size:18px;min-height:27px;text-align:center}
+.call-sub{width:100%;min-height:3.8em;max-height:8.5em;overflow:auto;text-align:center;font-size:14.5px;line-height:1.5;color:var(--silver-dim);padding:0 4px}
+.call-btns{display:flex;gap:36px;align-items:flex-start}
+.call-col{display:flex;flex-direction:column;align-items:center}
+.call-label{font-size:12px;color:var(--silver-dim);margin-top:8px;text-align:center}
+.call-round{width:70px;height:70px;border-radius:50%;border:1px solid var(--silver-line);background:rgba(255,255,255,.08);color:var(--silver);display:grid;place-items:center;cursor:pointer;-webkit-tap-highlight-color:transparent;padding:0}
+.call-round svg{width:29px;height:29px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.call-round .slash{display:none}
+.call-round.on{background:var(--silver);color:#111}
+.call-round.on .slash{display:block}
+.call-hang{background:#c0312b;border-color:#c0312b;color:#fff}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom,0px));max-width:min(92vw,520px);padding:10px 14px;border-radius:12px;background:var(--bg2);border:1px solid var(--rune);color:var(--silver);font-size:13.5px;line-height:1.4;z-index:300;box-shadow:0 8px 30px rgba(0,0,0,.55);text-align:center}
+.toast[hidden]{display:none}
+.msg.via-call .time::before{content:"\260E\FE0F ";opacity:.75}
+.rel-box{margin:6px 0 12px;padding:10px 12px;border:1px solid var(--silver-line);border-radius:12px;background:rgba(255,255,255,.03)}
+.rel-title{font-weight:600;margin-bottom:4px}
+.rel-text{white-space:pre-wrap;font-size:13.5px;line-height:1.45;color:var(--silver);margin:6px 0}
+.rel-text.clamp{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.rel-actions{display:flex;gap:8px;flex-wrap:wrap}
