@@ -53,7 +53,8 @@
     proxyapi: "https://api.proxyapi.ru/v1/chat/completions"
   };
   var DEFAULT_VISION = "deepseek/deepseek-v4.1-flash";
-  var DEFAULT_IMAGE = "openai/gpt-image-1-mini";
+  var DEFAULT_IMAGE = "openai/gpt-image-2.6-flare";
+  var DEAD_IMAGE_MODELS = ["openai/gpt-image-1-mini"];   // таких моделей в ProxyAPI нет — заменяем на рабочую
   var MAX_STORED = 600;
   var SUMMARY_MIN = 16, SUMMARY_MAX = 80;
 
@@ -78,7 +79,7 @@
       key: lsGet(LS.key, ""),
       model: lsGet(LS.model, K.defaultModel) || K.defaultModel,
       vision: lsGet(LS.vision, DEFAULT_VISION) || DEFAULT_VISION,
-      imgModel: lsGet(LS.imgModel, DEFAULT_IMAGE) || DEFAULT_IMAGE,
+      imgModel: (function (m) { return (!m || DEAD_IMAGE_MODELS.indexOf(m) >= 0) ? DEFAULT_IMAGE : m; })(lsGet(LS.imgModel, DEFAULT_IMAGE)),
       notes: lsGet(LS.notes, ""),
       looks: lsGet(LS.looks, ""),
       temp: parseFloat(lsGet(LS.temp, "0.9")),
