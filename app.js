@@ -54,7 +54,8 @@
   };
   var DEFAULT_VISION = "deepseek/deepseek-v4.1-flash";
   var DEFAULT_IMAGE = "openai/gpt-image-2.6-flare";
-  var DEAD_IMAGE_MODELS = ["openai/gpt-image-1-mini"];   // таких моделей в ProxyAPI нет — заменяем на рабочую
+  var DEAD_IMAGE_MODELS = ["openai/gpt-image-1-mini"];
+  var IMAGE_FALLBACKS = ["openai/gpt-image-2.6-flare", "openai/gpt-image-2.5-flare", "google/gemini-nano-banana-2.1", "black-forest-labs/flux-3-image"];   // таких моделей в ProxyAPI нет — заменяем на рабочую
   var MAX_STORED = 600;
   var SUMMARY_MIN = 16, SUMMARY_MAX = 80;
 
@@ -639,7 +640,7 @@
   function friendlyError(status, body, err, s) {
     s = s || getSettings();
     var who = serviceName(s), msg = "";
-    try { msg = (body && body.error && (body.error.message || body.error)) || ""; if (typeof msg !== "string") msg = JSON.stringify(msg); } catch (e) {}
+    try { msg = (body && ((body.error && (body.error.message || body.error)) || body.detail || body.message)) || ""; if (typeof msg !== "string") msg = JSON.stringify(msg); } catch (e) {}
     if (err) return isCustom(s) ? "Не получилось связаться с сервисом по адресу из настроек. Проверь адрес и что сервис (или LM Studio / Ollama) запущен." : "Нет связи с " + who + ". Проверь интернет и попробуй ещё раз." + (isOR(s) ? " Из России OpenRouter с лета 2026 не работает, выбери в настройках ProxyAPI." : "");
     if (status === 401) return "Ключ " + (isCustom(s) ? "" : who + " ") + "не подошёл. Проверь его в настройках.";
     if (status === 402) return "На балансе " + who + " закончились деньги (или исчерпан бюджет ключа). Пополни его в личном кабинете.";
@@ -1176,10 +1177,25 @@
     complete(s, prompt, 400, 0.7).then(function (p) {
       if (!p) throw { empty: true };
       caption = p;
-      return fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify({ model: s.imgModel, prompt: p, size: "1024x1024", n: 1 }) });
-    }).then(function (res) {
-      if (!res.ok) return res.json().catch(function () { return null; }).then(function (body) { throw { http: res.status, body: body }; });
-      return res.json();
+      // если модель отказывает, пробуем следующую из списка
+      var models = [s.imgModel].concat(IMAGE_FALLBACKS).filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+      var tryModel = function (k, lastErr) {
+        if (k >= models.length) throw lastErr || { empty: true };
+        if (k > 0) statusEl.textContent = "рисует сцену… (" + models[k].split("/").pop() + ")";
+        return fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify({ model: models[k], prompt: p, size: "1024x1024", n: 1 }) }).then(function (res) {
+          if (!res.ok) return res.json().catch(function () { return null; }).then(function (body) {
+            var err = { http: res.status, body: body, model: models[k] };
+            if (res.status === 401 || res.status === 402) throw err;
+            return tryModel(k + 1, err);
+          });
+          return res.json().then(function (j) {
+            var d = j && j.data && j.data[0];
+            if (!d || (!d.b64_json && !d.url)) return tryModel(k + 1, { empty: true, model: models[k] });
+            return j;
+          });
+        }, function (e) { return tryModel(k + 1, e); });
+      };
+      return tryModel(0);
     }).then(function (j) {
       var d = j && j.data && j.data[0];
       if (!d) throw { empty: true };
@@ -1198,7 +1214,7 @@
       showTyping(false); setBusy(false); renderAll(); afterSpend();
     }).catch(function (e) {
       showTyping(false); setBusy(false); renderAll(); afterSpend();
-      if (e && e.http) showError("Рисунок не получился: " + friendlyError(e.http, e.body, null, s), false, { label: "Ещё раз", fn: drawScene });
+      if (e && e.http) showError("Рисунок не получился (" + (e.model || s.imgModel) + ", код " + e.http + "): " + friendlyError(e.http, e.body, null, s), false, { label: "Ещё раз", fn: drawScene });
       else showError("Рисунок не получился. Попробуй ещё раз или выбери другую модель для рисунков в настройках.", false, { label: "Ещё раз", fn: drawScene });
     });
   }
