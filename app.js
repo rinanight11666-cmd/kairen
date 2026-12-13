@@ -39,6 +39,9 @@
     stories: CP + "stories", current: CP + "currentStory", world: CP + "world", personaVer: CP + "personaVer",
     spend: "kairen.spend", balance: "kairen.balance", dayLimit: "kairen.dayLimit",
     autoBackup: "kairen.autoBackup", lastBackup: "kairen.lastBackup",
+    ttsMode: "kairen.ttsMode", ttsModel: "kairen.ttsModel", ttsVoice: CP + "ttsVoice",
+    pro: "kairen.pro", proHours: "kairen.proHours", proMax: "kairen.proMax", proFrom: "kairen.proFrom", proTo: "kairen.proTo",
+    lettersAuto: "kairen.lettersAuto", letters: CP + "letters", dates: "kairen.dates",
     // старые ключи (до историй)
     persona: CP + "persona", userName: CP + "userName",
     syncToken: "kairen.sync.token", syncRepo: "kairen.sync.repo", syncOwner: "kairen.sync.owner",
@@ -87,6 +90,15 @@
       pitch: isNaN(pitch) ? 0.7 : pitch,
       volume: isNaN(vol) ? 0.5 : vol,
       dayLimit: isNaN(lim) ? 0 : lim,
+      ttsMode: lsGet(LS.ttsMode, "neural"),
+      ttsModel: lsGet(LS.ttsModel, "openai/gpt-4o-mini-tts") || "openai/gpt-4o-mini-tts",
+      ttsVoice: lsGet(LS.ttsVoice, K.ttsVoice || "onyx") || "onyx",
+      pro: lsGet(LS.pro, "1") === "1",
+      proHours: Math.max(1, parseFloat(lsGet(LS.proHours, "4")) || 4),
+      proMax: Math.max(1, parseInt(lsGet(LS.proMax, "2"), 10) || 2),
+      proFrom: parseInt(lsGet(LS.proFrom, "23"), 10),
+      proTo: parseInt(lsGet(LS.proTo, "9"), 10),
+      lettersAuto: lsGet(LS.lettersAuto, "1") === "1",
       autoBackup: lsGet(LS.autoBackup, (syncOn() || /iPhone|iPad|Android/i.test(navigator.userAgent)) ? "0" : "1") === "1"
     };
   }
@@ -137,7 +149,7 @@
   /* ================= синхронизация через закрытый GitHub-репозиторий ================= */
   // Всё общее (истории, летопись, книга мира, характер, настройки разговора) лежит в state.json,
   // фото и рисунки — в media/<id>.jpg. Ключ ProxyAPI, токен и настройки голоса остаются на устройстве.
-  var LOCAL_ONLY = ["kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.pitch", "kairen.micSend", "kairen.volume", "kairen.soundOn",
+  var LOCAL_ONLY = ["kairen.ttsMode", "kairen.ttsModel", "kairen.apiKey", "kairen.voice", "kairen.autoVoice", "kairen.rate", "kairen.pitch", "kairen.micSend", "kairen.volume", "kairen.soundOn",
     "kairen.autoBackup", "kairen.lastBackup", "kairen.balance", "kairen.balanceOk", "kairen.deviceId", "kairen.spend", "kairen.char"];
   var sync = { applying: false, timer: null, pushing: false, pulling: false, again: false, lastPull: 0, status: "", poll: null };
   function syncable(k) { return k && k.indexOf("kairen.") === 0 && k.indexOf("kairen.sync.") !== 0 && LOCAL_ONLY.indexOf(k) < 0; }
@@ -672,6 +684,8 @@
     if (s.notes && s.notes.trim()) p += "\n\nЗаметки, которые " + nm + " написала о себе сама (учитывай их в разговоре):\n" + s.notes.trim();
     var mem = getMemory().trim(), plot = getPlot().trim();
     if (mem) p += "\n\nТвоя летопись о ней и о вас (это твоя память из прошлых разговоров, опирайся на неё, вспоминай детали к месту, но не пересказывай целиком):\n" + mem;
+    var dl = datesPrompt();
+    if (dl) p += "\n\nВажные даты собеседницы (вспомни о них к месту, о сегодняшней обязательно, но в образе и без напоминалок):\n" + dl;
     var st = currentStory();
     if (st) p += "\n\nТекущая история: «" + st.name + "».";
     if (plot) p += "\nЧто уже произошло в этой истории:\n" + plot;
@@ -700,7 +714,8 @@
     });
   }
 
-  function requestReply() {
+  function requestReply(opts) {
+    opts = opts || {};
     var s = getSettings();
     if (!readyToTalk(s)) { openSettings(true); return Promise.resolve(); }
     stopSpeak(); stopMic();
@@ -710,11 +725,15 @@
 
     function finish(ok) {
       showTyping(false); setBusy(false); state.abort = null;
-      if (acc.trim() && !saved) { saved = true; state.history.push({ role: "assistant", content: acc, ts: Date.now() }); saveHistory(); }
-      renderAll(); inputEl.focus();
+      if (acc.trim() && !saved) { saved = true; var am = { role: "assistant", content: acc, ts: Date.now() }; if (opts.pro) am.pro = true; state.history.push(am); saveHistory(); }
+      renderAll(); if (!opts.pro) inputEl.focus();
       afterSpend();
+      if (ok && acc.trim() && opts.pro) notify(acc);
+      if (call.on) {
+        if (ok && acc.trim()) { setCallText(K.short + " говорит…"); speakText(acc, chatEl.querySelector(".msg.last .act-speak"), { force: true }, function () { call.silent = 0; listen(); }); }
+        else endCall();
+      } else if (ok && acc.trim() && s.autoVoice && !(opts.pro && document.hidden)) speakText(acc, chatEl.querySelector(".msg.last .act-speak"));
       if (ok && acc.trim()) {
-        if (s.autoVoice) speakText(acc, chatEl.querySelector(".msg.last .act-speak"));
         maybeSummarize();
         maybeAutoBackup();
       }
@@ -730,6 +749,7 @@
 
     return prefetchBalance(s).then(function () { return buildMessages(s); }).then(function (bm) {
       if (bm.vision) statusEl.textContent = "смотрит на фото…";
+      if (opts.extra) bm.messages.push({ role: "system", content: opts.extra });
       return fetch(endpoint(s), {
         method: "POST", signal: ctrl.signal, headers: headers(s),
         body: JSON.stringify({ model: bm.vision ? s.vision : s.model, messages: bm.messages, stream: true, temperature: isNaN(s.temp) ? 0.9 : s.temp, max_tokens: 1200 })
@@ -921,21 +941,110 @@
     if (cur.trim()) out.push(cur.trim());
     return out;
   }
-  function stopSpeak() { if (synth) synth.cancel(); if (speakingBtn) { speakingBtn.classList.remove("on"); speakingBtn = null; } }
-  function speakText(text, btn, opts) {
-    if (!synth) return;
+  /* ---------- нейросетевой голос (ProxyAPI /v1/audio/speech) ---------- */
+  var audioEl = new Audio(); audioEl.preload = "auto";
+  var neural = { ctrl: null, cache: {}, order: [], warned: false };
+  var DEFAULT_TTS_STYLE = "Низкий спокойный мужской голос, говори негромко и выразительно, как актёр, читающий роман вслух.";
+  // браузеры (особенно iPhone) разрешают звук только после касания: «разогреваем» плеер тихим звуком при первом нажатии
+  var SILENT = (function () {
+    var n = 800, buf = new ArrayBuffer(44 + n), v = new DataView(buf), w = function (o, str) { for (var i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true);
+    for (var i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    var bin = "", u8 = new Uint8Array(buf); for (var j = 0; j < u8.length; j++) bin += String.fromCharCode(u8[j]);
+    return "data:audio/wav;base64," + btoa(bin);
+  })();
+  var audioUnlocked = false;
+  function unlockAudio() {
+    if (audioUnlocked) return; audioUnlocked = true;
+    try { audioEl.src = SILENT; var pr = audioEl.play(); if (pr && pr.catch) pr.catch(function () { audioUnlocked = false; }); } catch (e) { audioUnlocked = false; }
+  }
+  document.addEventListener("pointerdown", unlockAudio, true);
+  document.addEventListener("keydown", unlockAudio, true);
+  function cleanSpeech(text) { return String(text || "").replace(/\*[^*]*\*/g, " ").replace(/[*_#`~>]/g, "").replace(/\s+/g, " ").trim(); }
+  function speechParts(clean, first, max) {
+    var parts = clean.match(/[^.!?…]+[.!?…]*["»)]*\s*/g) || [clean], out = [], cur = "", lim = first;
+    parts.forEach(function (p) { if ((cur + p).length > lim && cur) { out.push(cur.trim()); cur = ""; lim = max; } cur += p; });
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function speechEndpoint(s) { return endpoint(s).replace(/\/chat\/completions$/, "/audio/speech"); }
+  function neuralOk(s) { return s.ttsMode === "neural" && !isOR(s) && readyToTalk(s); }
+  function stopSpeak() {
+    if (synth) synth.cancel();
+    if (neural.ctrl) { neural.ctrl.abort(); neural.ctrl = null; }
+    try { audioEl.pause(); } catch (e) {}
+    if (speakingBtn) { speakingBtn.classList.remove("on"); speakingBtn = null; }
+  }
+  function speakDone(btn, done) {
+    if (btn && speakingBtn === btn) { btn.classList.remove("on"); speakingBtn = null; }
+    if (done) done();
+  }
+  function speakText(text, btn, opts, done) {
+    opts = opts || {};
     stopSpeak();
+    var s = getSettings();
+    if (btn) { speakingBtn = btn; btn.classList.add("on"); }
+    if (!opts.system && neuralOk(s)) return neuralSpeak(text, btn, opts, done);
+    systemSpeak(text, btn, opts, done);
+  }
+  function systemSpeak(text, btn, opts, done) {
+    if (!synth) { speakDone(btn, done); return; }
     var s = getSettings(), v = pickVoice(opts && opts.voice != null ? opts.voice : s.voice), chunks = speechChunks(text);
     var rate = opts && opts.rate ? opts.rate : s.rate, pitch = opts && opts.pitch ? opts.pitch : s.pitch;
-    if (!chunks.length) return;
-    if (btn) { speakingBtn = btn; btn.classList.add("on"); }
+    if (!chunks.length) { speakDone(btn, done); return; }
     chunks.forEach(function (c, i) {
       var u = new SpeechSynthesisUtterance(c);
       u.lang = (v && v.lang) || "ru-RU"; if (v) u.voice = v;
       u.rate = rate; u.pitch = pitch;
-      if (i === chunks.length - 1) u.onend = u.onerror = function () { if (btn && speakingBtn === btn) { btn.classList.remove("on"); speakingBtn = null; } };
+      if (i === chunks.length - 1) u.onend = u.onerror = function () { speakDone(btn, done); };
       synth.speak(u);
     });
+  }
+  function neuralSpeak(text, btn, opts, done) {
+    var s = getSettings(), clean = cleanSpeech(text);
+    if (!clean) { speakDone(btn, done); return; }
+    var chunks = speechParts(clean, 260, 800);
+    var voice = opts.ttsVoice || s.ttsVoice, style = K.ttsStyle || DEFAULT_TTS_STYLE;
+    var my = new AbortController(); neural.ctrl = my;
+    function fetchChunk(k) {
+      var key = voice + "|" + s.ttsModel + "|" + chunks[k];
+      if (neural.cache[key]) return Promise.resolve(neural.cache[key]);
+      return fetch(speechEndpoint(s), {
+        method: "POST", signal: my.signal, headers: headers(s),
+        body: JSON.stringify({ model: s.ttsModel, input: chunks[k], voice: voice, instructions: style, response_format: "mp3" })
+      }).then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return null; }).then(function (b) { throw { http: r.status, body: b }; });
+        return r.blob();
+      }).then(function (b) {
+        var u = URL.createObjectURL(b);
+        neural.cache[key] = u; neural.order.push(key);
+        if (neural.order.length > 40) { var old = neural.order.shift(); try { URL.revokeObjectURL(neural.cache[old]); } catch (e) {} delete neural.cache[old]; }
+        return u;
+      });
+    }
+    function playK(k, pUrl) {
+      pUrl.then(function (u) {
+        if (my.signal.aborted) return;
+        var next = k + 1 < chunks.length ? fetchChunk(k + 1) : null;
+        if (next) next.catch(function () {});
+        audioEl.src = u;
+        audioEl.playbackRate = Math.max(0.6, Math.min(1.6, s.rate || 1));
+        return audioEl.play().then(function () {
+          return new Promise(function (res) { audioEl.onended = res; audioEl.onerror = res; my.signal.addEventListener("abort", res); });
+        }).then(function () {
+          if (my.signal.aborted) return;
+          if (next) playK(k + 1, next); else { neural.ctrl = null; speakDone(btn, done); }
+        });
+      }).catch(function (e) {
+        if (my.signal.aborted) return;
+        neural.ctrl = null;
+        if (e && e.name === "NotAllowedError") { speakDone(btn, null); showError("Браузер не дал включить звук сам. Нажми на значок динамика под сообщением.", false); if (done && call.on) endCall(); return; }
+        if (!neural.warned) { neural.warned = true; showError("Нейросетевой голос не сработал" + (e && e.http ? " (" + friendlyError(e.http, e.body, null, s) + ")" : "") + ". Читаю голосом устройства.", false); }
+        systemSpeak(chunks.slice(k).join(" "), btn, {}, done);
+      });
+    }
+    playK(0, fetchChunk(0));
   }
   function toggleSpeak(text, btn) { if (btn && speakingBtn === btn) { stopSpeak(); return; } speakText(text, btn); }
 
@@ -961,6 +1070,8 @@
     };
     rec.onerror = function (e) {
       sentErr = true;
+      if (call.on && (e.error === "no-speech" || e.error === "aborted")) return;
+      if (call.on) { var em = e.error; setTimeout(function () { endCall(em === "not-allowed" || em === "service-not-allowed" ? "Браузер не дал доступ к микрофону: разреши его в настройках браузера и позвони снова." : "Микрофон отключился (" + em + "). Звонок завершён."); }, 0); return; }
       if (e.error === "not-allowed" || e.error === "service-not-allowed") showError("Браузер не дал доступ к микрофону. Разреши его: значок замка или камеры в адресной строке окна, либо Параметры Windows → Конфиденциальность → Микрофон.", false);
       else if (e.error === "no-speech") showError("Ничего не услышала. Нажми на микрофон и говори чуть громче.", false);
       else if (e.error === "network") showError("Распознавание речи не работает без интернета.", false);
@@ -968,12 +1079,48 @@
     };
     rec.onend = function () {
       rec = null; micBtn.classList.remove("on"); if (!state.busy) statusEl.textContent = K.status;
-      inputEl.value = (micBase + finalText).replace(/\s+$/, ""); autosize(); inputEl.focus();
+      inputEl.value = (micBase + finalText).replace(/\s+$/, ""); autosize(); if (!call.on) inputEl.focus();
+      if (call.on) {
+        if (finalText.trim()) { call.silent = 0; setCallText(K.short + " думает…"); send(); }
+        else if (call.on) { call.silent++; if (call.silent >= 3) endCall("Тишина три раза подряд — звонок завершён."); else setTimeout(listen, 300); }
+        return;
+      }
       if (!sentErr && finalText.trim() && getSettings().micSend) send();
     };
     try { rec.start(); } catch (e) { rec = null; micBtn.classList.remove("on"); }
   }
-  micBtn.addEventListener("click", startMic);
+  micBtn.addEventListener("click", function () { if (call.on) return; startMic(); });
+
+  /* ================= звонок: разговор голосом без рук ================= */
+  var call = { on: false, silent: 0 }, callBtn = $("btn-call");
+  if (!SR) callBtn.hidden = true;
+  function setCallText(t) { $("call-text").textContent = t; }
+  function listen() {
+    if (!call.on) return;
+    if (state.busy) return;
+    setCallText("Слушаю… говори");
+    startMic();
+  }
+  function startCall() {
+    if (call.on) { endCall(); return; }
+    var s = getSettings();
+    if (!readyToTalk(s)) { openSettings(true); return; }
+    if (!SR) { showError("В этом браузере нет распознавания речи. Звонок работает в Edge, Chrome и Safari.", false); return; }
+    unlockAudio(); stopSpeak(); hideError();
+    call.on = true; call.silent = 0;
+    document.body.classList.add("calling"); callBtn.classList.add("on"); $("call-bar").hidden = false;
+    listen();
+  }
+  function endCall(msg) {
+    if (!call.on) return;
+    call.on = false;
+    stopMic(); stopSpeak();
+    document.body.classList.remove("calling"); callBtn.classList.remove("on"); $("call-bar").hidden = true;
+    statusEl.textContent = K.status;
+    if (msg) showError(msg, false);
+  }
+  callBtn.addEventListener("click", startCall);
+  $("call-end").addEventListener("click", function () { endCall(); });
 
   /* ================= фото ================= */
   function resizeImage(src, max, quality) {
@@ -1142,6 +1289,193 @@
   inputEl.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   inputEl.addEventListener("input", autosize);
   sendBtn.addEventListener("click", send);
+
+
+  /* ================= важные даты (общие для всех персонажей) ================= */
+  function getDates() { var d = jget(LS.dates, []); return Array.isArray(d) ? d : []; }
+  function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function nextOccurrence(e, now) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e.date || ""); if (!m) return null;
+    var t = dayStart(now), d;
+    if (e.yearly) {
+      d = new Date(t.getFullYear(), +m[2] - 1, +m[3]);
+      if (d < t) d = new Date(t.getFullYear() + 1, +m[2] - 1, +m[3]);
+    } else d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return { date: d, days: Math.round((d - t) / 86400000), years: e.yearly ? d.getFullYear() - (+m[1]) : 0 };
+  }
+  var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+  function datesPrompt() {
+    var now = new Date(), out = [];
+    getDates().forEach(function (e) {
+      if (!e.title || !e.date) return;
+      var n = nextOccurrence(e, now); if (!n || n.days < 0 || n.days > 14) return;
+      var when = n.days === 0 ? "Сегодня" : n.days === 1 ? "Завтра" : "Через " + n.days + " дн. (" + n.date.getDate() + " " + MONTHS[n.date.getMonth()] + ")";
+      out.push("— " + when + ": " + e.title + (n.years > 0 ? " (" + n.years + " " + (n.years % 10 === 1 && n.years % 100 !== 11 ? "год" : (n.years % 10 >= 2 && n.years % 10 <= 4 && (n.years % 100 < 10 || n.years % 100 >= 20)) ? "года" : "лет") + ")" : ""));
+    });
+    return out.join("\n");
+  }
+  var datesDraft = [];
+  function renderDates() {
+    var list = $("dates-list"); list.innerHTML = "";
+    if (!datesDraft.length) { var p = document.createElement("p"); p.className = "hint"; p.textContent = "Пока пусто. Например: твой день рождения, начало игры, день вашей первой встречи."; list.appendChild(p); }
+    datesDraft.forEach(function (e, i) {
+      var row = document.createElement("div"); row.className = "item date-item";
+      var d = document.createElement("input"); d.type = "date"; d.value = e.date || ""; d.oninput = function () { e.date = d.value; };
+      var t = document.createElement("input"); t.type = "text"; t.placeholder = "Что за день"; t.value = e.title || ""; t.oninput = function () { e.title = t.value; };
+      var yl = document.createElement("label"); yl.className = "check";
+      var y = document.createElement("input"); y.type = "checkbox"; y.checked = !!e.yearly; y.onchange = function () { e.yearly = y.checked; };
+      yl.appendChild(y); yl.appendChild(document.createTextNode(" каждый год"));
+      var rm = document.createElement("button"); rm.type = "button"; rm.className = "ghost small danger"; rm.textContent = "×"; rm.title = "Удалить дату";
+      rm.onclick = function () { datesDraft.splice(i, 1); renderDates(); };
+      row.appendChild(d); row.appendChild(t); row.appendChild(yl); row.appendChild(rm);
+      list.appendChild(row);
+    });
+  }
+  $("btn-adddate").addEventListener("click", function () { datesDraft.push({ id: newId("dt"), date: "", title: "", yearly: true }); renderDates(); var ins = $("dates-list").querySelectorAll("input[type=date]"); if (ins.length) ins[ins.length - 1].focus(); });
+
+  /* ================= уведомления ================= */
+  function notify(text) {
+    try {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      if (!document.hidden && document.hasFocus()) return;
+      var n = new Notification(K.short, { body: cleanSpeech(text).slice(0, 140), icon: K.portrait, tag: "kairen-" + K.charId });
+      n.onclick = function () { try { window.focus(); } catch (e) {} n.close(); };
+    } catch (e) {}
+  }
+  function askNotify() { try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {} }
+
+  /* ================= он пишет первым ================= */
+  state.proBusy = false;
+  function inQuiet(h, from, to) {
+    if (isNaN(from) || isNaN(to) || from === to) return false;
+    return from < to ? (h >= from && h < to) : (h >= from || h < to);
+  }
+  function hoursText(ms) {
+    var h = Math.round(ms / 3600000);
+    if (h < 24) return h + " ч";
+    var d = Math.round(h / 24); return d + (d === 1 ? " день" : d < 5 ? " дня" : " дней");
+  }
+  function proCheck() {
+    var s = getSettings();
+    if (!s.pro || state.busy || call.on || !readyToTalk(s)) return;
+    if (inputEl.value.trim() || !setEl.hidden) return;
+    if (syncOn() && !sync.lastPull) return;           // сначала подтянем свежую переписку
+    var h = state.history; if (h.length < 2) return;
+    var last = h[h.length - 1];
+    if (last.role === "assistant" && last.pro) return;    // уже написал первым и ждёт ответа
+    var gap = Date.now() - (last.ts || 0);
+    if (gap < s.proHours * 3600000) return;
+    var now = new Date();
+    if (inQuiet(now.getHours(), s.proFrom, s.proTo)) return;
+    var t = today(), cnt = h.filter(function (m) { return m.pro && m.ts && new Date(m.ts).toDateString() === now.toDateString(); }).length;
+    if (cnt >= s.proMax) return;
+    if (overLimit()) return;
+    var days = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+    var dl = datesPrompt(), today0 = dl.split("\n").filter(function (x) { return /^— Сегодня/.test(x); }).join(" ");
+    var extra = "(Служебная пометка, не часть переписки и не показывай её: собеседница не писала уже " + hoursText(gap) + ". Сейчас " + days[now.getDay()] + ", " + fmtTime(now) + ". " +
+      "Напиши первым, сам, без её реплики: в образе и в своей манере повествования, короче обычного, 1–3 абзаца. Продолжи сцену с того места, где вы остановились, или загляни к герою по-своему; можно спросить о дне самой собеседницы. " +
+      "Не упрекай за молчание и не упоминай эту пометку." + (today0 ? " Сегодня у неё важный день: " + today0.replace(/^— Сегодня: /, "") + " — вспомни об этом." : "") + ")";
+    requestReply({ pro: true, extra: extra });
+  }
+  setTimeout(proCheck, 8000);
+  setInterval(function () { if (!document.hidden || ("Notification" in window && Notification.permission === "granted")) proCheck(); }, 5 * 60000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(proCheck, 4000); });
+
+  /* ================= письма ================= */
+  var lettersEl = $("letters"), letterCur = null;
+  state.letterBusy = false;
+  function getLetters() { var l = jget(LS.letters, []); return Array.isArray(l) ? l : []; }
+  function setLetters(l) { jset(LS.letters, l); updateBadges(); }
+  function updateBadges() {
+    var n = getLetters().filter(function (x) { return !x.read; }).length;
+    $("letters-badge").hidden = !n; $("letters-badge").textContent = n || "";
+    $("menu-badge").hidden = !n;
+    $("btn-settings").classList.toggle("warn", !syncOn());
+  }
+  function fmtDate(ts) { var d = new Date(ts); return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear() + ", " + fmtTime(ts); }
+  function renderLetters() {
+    var list = $("letters-list"); list.innerHTML = "";
+    var ls = getLetters().slice().sort(function (a, b) { return b.ts - a.ts; });
+    if (!ls.length) { var p = document.createElement("p"); p.className = "hint"; p.textContent = "Писем пока нет. Нажми «Попросить письмо» — или подожди, " + K.short + " напишет сам."; list.appendChild(p); }
+    ls.forEach(function (l) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "char-card letter-card" + (l.read ? "" : " unread");
+      var tx = document.createElement("span"); tx.className = "char-txt";
+      var nm = document.createElement("span"); nm.className = "char-name"; nm.textContent = l.title || "Письмо";
+      var tg = document.createElement("span"); tg.className = "char-tag clamp"; tg.textContent = cleanSpeech(l.text).slice(0, 160);
+      var mt = document.createElement("span"); mt.className = "char-meta"; mt.textContent = fmtDate(l.ts) + (l.read ? "" : " · новое");
+      tx.appendChild(nm); tx.appendChild(tg); tx.appendChild(mt); b.appendChild(tx);
+      b.onclick = function () { openLetter(l.id); };
+      list.appendChild(b);
+    });
+  }
+  function openLetters() { renderLetters(); $("letter-view").hidden = true; $("letters-list-box").hidden = false; lettersEl.hidden = false; }
+  function openLetter(id) {
+    var ls = getLetters(), l = ls.filter(function (x) { return x.id === id; })[0]; if (!l) return;
+    letterCur = id;
+    if (!l.read) { l.read = true; setLetters(ls); }
+    $("letter-date").textContent = fmtDate(l.ts);
+    $("letter-title").textContent = l.title || "Письмо";
+    $("letter-text").innerHTML = renderText(l.text);
+    $("letters-list-box").hidden = true; $("letter-view").hidden = false; lettersEl.hidden = false;
+  }
+  function requestLetter(manual) {
+    var s = getSettings();
+    if (state.letterBusy) return;
+    if (!readyToTalk(s)) { if (manual) openSettings(true); return; }
+    var msgs = state.history.filter(function (m) { return !isArt(m) && m.content; }).slice(-40);
+    if (msgs.length < 3) { if (manual) showError("Пока рано для писем: сначала поговорите.", false); return; }
+    state.letterBusy = true;
+    var btn = $("btn-letter-new"); btn.disabled = true; btn.textContent = K.short + " пишет письмо…";
+    var transcript = msgs.map(function (m) { return (m.role === "user" ? userName() + ": " : K.short + ": ") + m.content; }).join("\n\n");
+    var prompt = "Ниже характер персонажа, его память и последние сцены с собеседницей.\n\nХАРАКТЕР:\n" + getPersona() +
+      "\n\n" + heroPrompt() +
+      (getMemory().trim() ? "\n\nЛЕТОПИСЬ:\n" + getMemory().trim() : "") +
+      (getPlot().trim() ? "\n\nСЮЖЕТ ЭТОЙ ИСТОРИИ:\n" + getPlot().trim() : "") +
+      (datesPrompt() ? "\n\nВАЖНЫЕ ДАТЫ:\n" + datesPrompt() : "") +
+      "\n\nПОСЛЕДНИЕ СЦЕНЫ:\n" + transcript +
+      "\n\nНапиши письмо от лица " + K.nameGen + " к " + (userName()) + ". Здесь он пишет сам, от первого лица, а не рассказчик. 150–300 слов, в языке и духе его эпохи и мира, тёмный роман: обращение, текст и подпись. " +
+      "О том, что между ними сейчас, и о том, что он не сказал вслух; одна-две конкретные детали из последних сцен, без пересказа событий подряд. Не раскрывай тайны и виновных сюжета. Не упоминай ИИ. " +
+      "Формат ответа: первая строка — короткий заголовок письма без кавычек, затем пустая строка и сам текст письма.";
+    complete(s, prompt, 1100, 0.9).then(function (t) {
+      if (!t) throw { empty: true };
+      var lines = t.replace(/^\s+/, "").split("\n"), title = lines.shift().replace(/^[#*\s«"]+|[*»"\s]+$/g, "").slice(0, 80);
+      var text = lines.join("\n").replace(/^\s+/, "");
+      if (!text) { text = t; title = "Письмо"; }
+      var ls = getLetters(); var l = { id: newId("lt"), ts: Date.now(), title: title, text: text, read: false }; ls.push(l); setLetters(ls);
+      if (manual) openLetter(l.id); else { notify("Новое письмо: " + title); if (!lettersEl.hidden) renderLetters(); }
+    }).catch(function (e) {
+      if (manual) showError("Письмо не получилось" + (e && e.http ? ": " + friendlyError(e.http, e.body, null, s) : ". Попробуй ещё раз."), false);
+    }).then(function () { state.letterBusy = false; btn.disabled = false; btn.textContent = "Попросить письмо"; afterSpend(); });
+  }
+  function maybeAutoLetter() {
+    var s = getSettings();
+    if (!s.lettersAuto || !readyToTalk(s) || state.busy) return;
+    if (syncOn() && !sync.lastPull) return;
+    var ls = getLetters(), last = ls.reduce(function (m, x) { return Math.max(m, x.ts || 0); }, 0);
+    if (last && Date.now() - last < 3 * 86400000) return;
+    var fresh = state.history.filter(function (m) { return !isArt(m) && (m.ts || 0) > last; }).length;
+    if (fresh < 12) return;
+    requestLetter(false);
+  }
+  setTimeout(maybeAutoLetter, 15000);
+  $("btn-letters").addEventListener("click", function () { closeMenu(); openLetters(); });
+  $("letters-close").addEventListener("click", function () { lettersEl.hidden = true; stopSpeak(); });
+  $("letter-back").addEventListener("click", function () { stopSpeak(); renderLetters(); $("letter-view").hidden = true; $("letters-list-box").hidden = false; });
+  $("btn-letter-new").addEventListener("click", function () { requestLetter(true); });
+  $("letter-speak").addEventListener("click", function () { var l = getLetters().filter(function (x) { return x.id === letterCur; })[0]; if (l) toggleSpeak(l.text, $("letter-speak")); });
+  $("letter-del").addEventListener("click", function () {
+    var id = letterCur;
+    confirmBox("Удалить письмо?", "Письмо исчезнет на всех устройствах.", "Удалить", function () { setLetters(getLetters().filter(function (x) { return x.id !== id; })); stopSpeak(); renderLetters(); $("letter-view").hidden = true; $("letters-list-box").hidden = false; });
+  });
+  lettersEl.addEventListener("keydown", function (e) { if (e.key === "Escape") { lettersEl.hidden = true; stopSpeak(); } });
+
+  /* ================= меню «ещё» ================= */
+  var menuPop = $("menu-pop");
+  function closeMenu() { menuPop.hidden = true; }
+  $("btn-menu").addEventListener("click", function (e) { e.stopPropagation(); menuPop.hidden = !menuPop.hidden; });
+  document.addEventListener("click", function (e) { if (!menuPop.hidden && !menuPop.contains(e.target)) closeMenu(); });
+  ["btn-draw", "btn-world", "btn-sound"].forEach(function (id) { $(id).addEventListener("click", function () { if (id !== "btn-sound") closeMenu(); }); });
+  $("btn-dates").addEventListener("click", function () { closeMenu(); openSettings(false); setTimeout(function () { $("dates-title").scrollIntoView({ block: "start" }); }, 50); });
 
   /* ================= подтверждение ================= */
   var confEl = $("confirm"), confYes = null;
@@ -1355,8 +1689,27 @@
     speakText(K.testVoice + ", " + userName() + ".", null, { voice: fVoice.value, rate: parseFloat(String(fRate.value).replace(",", ".")) || 1, pitch: parseFloat(fPitch.value) || 0.7 });
   });
 
+  function syncTtsBox() { var n = $("f-tts").value === "neural"; $("neural-box").hidden = !n; $("system-voice-box").hidden = n; }
+  $("f-tts").addEventListener("change", syncTtsBox);
+  $("btn-testneural").addEventListener("click", function () {
+    var s = getSettings();
+    if (!readyToTalk(s) || isOR(s)) { showError("Нейросетевой голос работает через ProxyAPI: сначала вставь ключ.", false); return; }
+    var prevModel = lsGet(LS.ttsModel, ""), mdl = $("f-ttsmodel").value.trim();
+    if (mdl) lsSet(LS.ttsModel, mdl);
+    var prevMode = lsGet(LS.ttsMode, ""); lsSet(LS.ttsMode, "neural");
+    neural.warned = false;
+    speakText(cleanSpeech(K.testVoice) + ", " + userName() + ".", $("btn-testneural"), { ttsVoice: $("f-ttsvoice").value });
+    if (prevMode) lsSet(LS.ttsMode, prevMode); else lsDel(LS.ttsMode);
+    if (mdl) { if (prevModel) lsSet(LS.ttsModel, prevModel); else lsDel(LS.ttsModel); }
+  });
+  $("f-pro").addEventListener("change", function () { if (this.checked) askNotify(); });
   function openSettings(first) {
     var s = getSettings();
+    $("f-tts").value = s.ttsMode; $("f-ttsvoice").value = s.ttsVoice; $("f-ttsmodel").value = s.ttsModel; syncTtsBox();
+    $("f-pro").checked = s.pro; $("f-pro-hours").value = s.proHours; $("f-pro-max").value = s.proMax;
+    $("f-pro-from").value = isNaN(s.proFrom) ? 23 : s.proFrom; $("f-pro-to").value = isNaN(s.proTo) ? 9 : s.proTo; $("f-letters-auto").checked = s.lettersAuto;
+    datesDraft = JSON.parse(JSON.stringify(getDates())); renderDates();
+    $("f-synccode").value = "";
     fProv.value = s.provider; if (!fProv.value) fProv.value = "proxyapi"; fUrl.value = s.url;
     fKey.value = s.key; fModel.value = s.model; fVision.value = s.vision; fImg.value = s.imgModel;
     fNotes.value = s.notes; fTemp.value = isNaN(s.temp) ? 0.9 : s.temp; fHist.value = s.hist;
@@ -1387,18 +1740,57 @@
     lsSet(LS.voice, fVoice.value); lsSet(LS.autoVoice, fAuto.checked ? "1" : "0"); lsSet(LS.rate, String(num(fRate.value, 1, 0.5, 2))); lsSet(LS.pitch, String(num(fPitch.value, 0.7, 0.1, 1.5)));
     lsSet(LS.micSend, fMicSend.checked ? "1" : "0"); lsSet(LS.volume, fVol.value);
     lsSet(LS.dayLimit, String(num(fLimit.value, 0, 0, 100000))); lsSet(LS.autoBackup, fAutoB.checked ? "1" : "0");
+    lsSet(LS.ttsMode, $("f-tts").value); lsSet(LS.ttsVoice, $("f-ttsvoice").value); lsSet(LS.ttsModel, $("f-ttsmodel").value.trim() || "openai/gpt-4o-mini-tts");
+    lsSet(LS.pro, $("f-pro").checked ? "1" : "0"); lsSet(LS.proHours, String(num($("f-pro-hours").value, 4, 1, 72))); lsSet(LS.proMax, String(Math.round(num($("f-pro-max").value, 2, 1, 6))));
+    lsSet(LS.proFrom, String(Math.round(num($("f-pro-from").value, 23, 0, 23)))); lsSet(LS.proTo, String(Math.round(num($("f-pro-to").value, 9, 0, 23))));
+    lsSet(LS.lettersAuto, $("f-letters-auto").checked ? "1" : "0");
+    jset(LS.dates, datesDraft.filter(function (e) { return e.date && e.title && e.title.trim(); }));
+    neural.warned = false;
     if (keyChanged) { lsDel(LS.balance); lsDel("kairen.balanceOk"); }
-    closeSettings(); hideError();
+    // токен вставлен, но не подключён — подключаем сами, «Подключить» нажимать не обязательно
+    var tokNow = fGhTok.value.trim();
+    if (tokNow && (tokNow !== lsGet(LS.syncToken, "") || !syncOn())) connectFlow(tokNow, fGhRepo.value, true);
+    closeSettings(); hideError(); updateBadges();
   }
   $("btn-settings").addEventListener("click", function () { openSettings(false); });
-  $("btn-sync-connect").addEventListener("click", function () {
-    var tok = fGhTok.value.trim(), repo = fGhRepo.value.trim().replace(/^.*\//, "") || "kairen-data";
-    if (!tok) { setSyncStatus("Вставь токен GitHub."); fGhTok.focus(); return; }
+  function connectFlow(tok, repo, fromSave) {
+    repo = String(repo || "").trim().replace(/^.*\//, "") || "kairen-data";
     setSyncStatus("Подключаю…");
-    connectSync(tok, repo).then(function (name) {
+    return connectSync(tok, repo).then(function (name) {
       setSyncStatus("Подключено к " + name + ". Синхронизирую…");
-      startSyncLoop();
-    }).catch(function (e) { setSyncStatus(e && e.message ? e.message : "Не получилось подключиться."); });
+      startSyncLoop(); updateBadges();
+      if (fromSave) showError("Синхронизация подключена: " + name + ". Переписка теперь общая на всех устройствах, где вставлен этот токен.", false);
+      return true;
+    }).catch(function (e) {
+      var m = e && e.message ? e.message : "Не получилось подключиться.";
+      setSyncStatus(m);
+      if (fromSave) showError("Синхронизация не подключилась: " + m, false, { label: "Открыть настройки", fn: function () { openSettings(false); } });
+      return false;
+    });
+  }
+  $("btn-sync-connect").addEventListener("click", function () {
+    var tok = fGhTok.value.trim();
+    if (!tok) { setSyncStatus("Вставь токен GitHub."); fGhTok.focus(); return; }
+    connectFlow(tok, fGhRepo.value, false);
+  });
+  // код подключения: токен, репозиторий и ключ ProxyAPI одной строкой
+  $("btn-code-make").addEventListener("click", function () {
+    if (!syncOn()) { setSyncStatus("Сначала подключи синхронизацию на этом устройстве, потом сделай код."); return; }
+    var s = getSettings();
+    var code = "KAIREN-" + b64encode(JSON.stringify({ t: lsGet(LS.syncToken, ""), r: lsGet(LS.syncRepo, ""), k: s.key, p: s.provider, u: s.url }));
+    var f = $("f-synccode"); f.type = "text"; f.value = code; f.select();
+    var ok = function () { setSyncStatus("Код скопирован. Перешли его себе на другое устройство и вставь там в поле «Код подключения»."); };
+    try { navigator.clipboard.writeText(code).then(ok, function () { setSyncStatus("Скопируй код из поля выше (Ctrl+C) и перешли его себе."); }); } catch (e) { setSyncStatus("Скопируй код из поля выше и перешли его себе."); }
+  });
+  $("btn-code-use").addEventListener("click", function () {
+    var raw = $("f-synccode").value.trim().replace(/\s/g, ""), data = null;
+    try { if (raw.indexOf("KAIREN-") === 0) data = JSON.parse(b64decode(raw.slice(7))); } catch (e) {}
+    if (!data || !data.t) { setSyncStatus("Это не похоже на код подключения. Он начинается с KAIREN-."); return; }
+    if (data.k) { lsSet(LS.key, data.k); fKey.value = data.k; }
+    if (data.p) { lsSet(LS.provider, data.p); fProv.value = data.p; syncProvider(); }
+    if (data.u) { lsSet(LS.url, data.u); fUrl.value = data.u; }
+    fGhTok.value = data.t; fGhRepo.value = data.r || "kairen-data";
+    connectFlow(data.t, data.r, false).then(function (ok) { if (ok) { $("f-synccode").value = ""; setSyncStatus("Подключено по коду. Ключ и синхронизация на месте — можно закрыть настройки."); } });
   });
   $("btn-sync-now").addEventListener("click", function () { if (!syncOn()) { setSyncStatus("Сначала подключи синхронизацию."); return; } setSyncStatus("Синхронизирую…"); syncNow(); });
   $("btn-sync-off").addEventListener("click", function () { clearInterval(sync.poll); disconnectSync(); fGhTok.value = ""; });
@@ -1616,6 +2008,13 @@
   if (!state.history.length) greet(); else renderAll();
   if (!readyToTalk(getSettings())) openSettings(true); else { inputEl.focus(); fetchBalance(); }
   startSyncLoop();
+  updateBadges();
+  if (!syncOn() && readyToTalk(getSettings()) && lsGet("kairen.sync.nag", "") !== today()) {
+    try { localStorage.setItem("kairen.sync.nag", today()); } catch (e) {}
+    setTimeout(function () {
+      if (bannerEl.hidden) showError("Синхронизация не подключена: эта переписка есть только на этом устройстве.", false, { label: "Подключить", fn: function () { openSettings(false); setTimeout(function () { $("f-ghtoken").scrollIntoView({ block: "center" }); }, 50); } });
+    }, 1500);
+  }
 
-  window.__kairen = { char: CH.id, prefix: CP, K: K, switchChar: switchChar, state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow };
+  window.__kairen = { char: CH.id, prefix: CP, K: K, switchChar: switchChar, state: state, getSettings: getSettings, buildMessages: buildMessages, maybeSummarize: maybeSummarize, exportData: exportData, syncNow: syncNow, proCheck: proCheck, requestLetter: requestLetter, datesPrompt: datesPrompt, startCall: startCall, endCall: endCall };
 })();

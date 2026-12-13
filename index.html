@@ -28,15 +28,16 @@
     <button class="hero-btn" id="btn-hero" title="За кого ты играешь" aria-label="Герой">
       <span class="hero-face" id="hero-face"></span><span class="hero-label" id="hero-label">Я</span>
     </button>
-    <button class="icon-btn" id="btn-sound" title="Звук камина" aria-label="Звук камина">
-      <svg viewBox="0 0 24 24"><path d="M12 3c1 3 4 4.5 4 8.5a4 4 0 0 1-8 0c0-1.6.7-2.7 1.5-3.5.2 1.5 1 2.3 1.8 2.6C11 8.5 11 5.5 12 3z"/><path d="M5 21h14"/></svg>
-    </button>
-    <button class="icon-btn" id="btn-draw" title="Нарисовать сцену" aria-label="Нарисовать сцену">
-      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>
-    </button>
-    <button class="icon-btn" id="btn-world" title="Книга мира" aria-label="Книга мира">
-      <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7M8 11h5"/></svg>
-    </button>
+    <div class="menu-wrap">
+    <button class="icon-btn" id="btn-menu" title="Ещё" aria-label="Ещё" aria-haspopup="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="badge" id="menu-badge" hidden></span></button>
+    <div class="menu-pop" id="menu-pop" role="menu" hidden>
+      <button class="menu-item" id="btn-letters" role="menuitem"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span>Письма</span><span class="badge inline" id="letters-badge" hidden></span></button>
+      <button class="menu-item" id="btn-draw" role="menuitem"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg><span>Нарисовать сцену</span></button>
+      <button class="menu-item" id="btn-world" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7M8 11h5"/></svg><span>Книга мира</span></button>
+      <button class="menu-item" id="btn-dates" role="menuitem"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Важные даты</span></button>
+      <button class="menu-item" id="btn-sound" role="menuitem"><svg viewBox="0 0 24 24"><path d="M12 3c1 3 4 4.5 4 8.5a4 4 0 0 1-8 0c0-1.6.7-2.7 1.5-3.5.2 1.5 1 2.3 1.8 2.6C11 8.5 11 5.5 12 3z"/><path d="M5 21h14"/></svg><span>Звук камина</span></button>
+    </div>
+    </div>
     <button class="icon-btn" id="btn-settings" title="Настройки" aria-label="Настройки">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </button>
@@ -52,12 +53,17 @@
     <button type="button" id="attach-remove" title="Убрать фото" aria-label="Убрать фото">×</button>
   </div>
 
+  <div class="call-bar" id="call-bar" hidden><span class="call-dot"></span><span id="call-text">Звонок</span><button type="button" id="call-end">Положить трубку</button></div>
+
   <footer class="composer">
     <button class="tool-btn" id="btn-attach" title="Показать фото (можно и вставить Ctrl+V)" aria-label="Прикрепить фото">
       <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7L10 17.8a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
     </button>
     <input type="file" id="file-photo" accept="image/*" hidden>
     <textarea id="input" rows="1" placeholder="Напиши Кайрену…" title="Enter отправляет, Shift+Enter новая строка" autofocus></textarea>
+    <button class="tool-btn" id="btn-call" title="Позвонить: разговор голосом без рук" aria-label="Позвонить">
+      <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>
+    </button>
     <button class="tool-btn" id="btn-mic" title="Сказать голосом" aria-label="Сказать голосом">
       <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
     </button>
@@ -154,6 +160,31 @@
     </div>
 
     <h3>Голос</h3>
+    <label for="f-tts">Чем озвучивать</label>
+    <select id="f-tts">
+      <option value="neural">Нейросетевой голос (живой, через ProxyAPI, платно)</option>
+      <option value="system">Голос устройства (бесплатно)</option>
+    </select>
+    <div id="neural-box">
+      <div class="two">
+        <div>
+          <label for="f-ttsvoice">Тембр</label>
+          <select id="f-ttsvoice">
+            <option value="onyx">Onyx — глубокий, низкий</option>
+            <option value="ash">Ash — бархатный, мягкий</option>
+            <option value="ballad">Ballad — певучий, драматичный</option>
+            <option value="echo">Echo — ровный, спокойный</option>
+            <option value="verse">Verse — живой, выразительный</option>
+            <option value="sage">Sage — тихий, тёплый</option>
+          </select>
+        </div>
+        <div class="bottom-btn"><button type="button" class="ghost small" id="btn-testneural">Послушать</button></div>
+      </div>
+      <label for="f-ttsmodel">Модель озвучки</label>
+      <input id="f-ttsmodel" type="text" autocomplete="off" spellcheck="false" placeholder="openai/gpt-4o-mini-tts">
+      <p class="hint">Тембр у каждого персонажа свой, а манеру речи (низко, медленно, вкрадчиво) приложение задаёт само. Оплата по числу символов в ответе, цена — в каталоге ProxyAPI. Если нейросетевой голос не сработает, Кайрен прочитает голосом устройства.</p>
+    </div>
+    <div id="system-voice-box">
     <label for="f-voice">Голос Кайрена</label>
     <div class="row">
       <select id="f-voice"></select>
@@ -169,8 +200,39 @@
     <label for="f-pitch">Низкость голоса (левее — ниже)</label>
     <input id="f-pitch" type="range" min="0.3" max="1.2" step="0.05">
     <p class="hint" id="voice-male-hint" hidden>Мужского русского голоса на этом устройстве не нашлось. На iPhone: Настройки → Универсальный доступ → Устный контент → Голоса → Русский → скачай <b>Юрий (улучшенный)</b> и перезапусти Кайрена. В Windows лучше всего открывать Кайрена в Edge: там есть <b>Dmitry Online (Natural)</b>.</p>
+    </div>
     <label class="check"><input id="f-micsend" type="checkbox"> Отправлять сразу, когда я договорила в микрофон</label>
     <p class="hint">Действия в *звёздочках* он не читает, только речь. Самый живой мужской голос в Edge — <b>Dmitry Online (Natural)</b>, на iPhone — <b>Юрий (улучшенный)</b>. У некоторых «живых» голосов Edge ползунок низкости почти не действует. Если включить обе галочки, получится почти живой разговор голосом.</p>
+
+    <h3>Он пишет первым</h3>
+    <label class="check"><input id="f-pro" type="checkbox"> Кайрен сам пишет, если я давно молчу</label>
+    <div class="two">
+      <div>
+        <label for="f-pro-hours">Через сколько часов тишины</label>
+        <input id="f-pro-hours" type="number" min="1" max="72" step="1">
+      </div>
+      <div>
+        <label for="f-pro-max">Не чаще, раз в день</label>
+        <input id="f-pro-max" type="number" min="1" max="6" step="1">
+      </div>
+    </div>
+    <div class="two">
+      <div>
+        <label for="f-pro-from">Тихие часы: с</label>
+        <input id="f-pro-from" type="number" min="0" max="23" step="1">
+      </div>
+      <div>
+        <label for="f-pro-to">до</label>
+        <input id="f-pro-to" type="number" min="0" max="23" step="1">
+      </div>
+    </div>
+    <label class="check"><input id="f-letters-auto" type="checkbox"> Раз в несколько дней Кайрен сам пишет мне письмо</label>
+    <p class="hint" id="pro-hint">Пока приложение открыто (хоть свёрнутым), он напишет первым и пришлёт уведомление. Если оно закрыто, его сообщение будет ждать, когда ты откроешь чат. Повторно он не пишет, пока ты не ответишь.</p>
+
+    <h3 id="dates-title">Важные даты</h3>
+    <p class="hint">Кайрен будет помнить эти дни и сам о них заговорит. Даты общие для всех персонажей.</p>
+    <div id="dates-list" class="list"></div>
+    <button type="button" class="ghost small" id="btn-adddate">+ Добавить дату</button>
 
     <h3>Атмосфера</h3>
     <label for="f-volume">Громкость камина</label>
@@ -188,6 +250,13 @@
       <button type="button" class="ghost small danger" id="btn-sync-off">Отключить на этом устройстве</button>
     </div>
     <p class="spend" id="sync-status">Синхронизация не подключена.</p>
+    <label for="f-synccode">Код подключения с другого устройства</label>
+    <div class="row">
+      <input id="f-synccode" type="password" autocomplete="off" spellcheck="false" placeholder="KAIREN-…">
+      <button type="button" class="ghost small" id="btn-code-use">Подключить по коду</button>
+    </div>
+    <div class="row wrap"><button type="button" class="ghost small" id="btn-code-make">Код для другого устройства</button></div>
+    <p class="hint">Подключи синхронизацию на одном устройстве, нажми «Код для другого устройства», перешли код себе и вставь его на втором устройстве. Код переносит и токен, и ключ ProxyAPI, так что больше ничего вводить не нужно. В коде твои ключи: никому его не отправляй, а после вставки удали сообщение.</p>
 
     <h3>Резервная копия</h3>
     <div class="row wrap">
@@ -297,6 +366,32 @@
       <span class="spacer"></span>
       <button type="button" class="ghost" id="world-close">Закрыть</button>
       <button type="button" class="primary" id="world-save">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Письма -->
+<div id="letters" class="overlay" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="letters-title">
+    <h2 id="letters-title">Письма</h2>
+    <div id="letters-list-box">
+      <p class="hint">Письма, которые Кайрен пишет тебе сам: о том, что было между вами, и о том, что он не сказал вслух.</p>
+      <div id="letters-list" class="list"></div>
+    </div>
+    <div id="letter-view" hidden>
+      <p class="letter-date" id="letter-date"></p>
+      <h3 class="letter-title" id="letter-title"></h3>
+      <div class="letter-text" id="letter-text"></div>
+      <div class="row wrap">
+        <button type="button" class="ghost small" id="letter-back">← Все письма</button>
+        <button type="button" class="ghost small" id="letter-speak">Прочитать вслух</button>
+        <button type="button" class="ghost small danger" id="letter-del">Удалить</button>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="ghost" id="btn-letter-new">Попросить письмо</button>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="letters-close">Закрыть</button>
     </div>
   </div>
 </div>
