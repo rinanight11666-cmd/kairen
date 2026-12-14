@@ -2027,32 +2027,33 @@
   }
   function generateFreshOpening(storyId) {
     var s = getSettings();
-    if (!readyToTalk(s) || isOR(s)) return;
-    var r = getRel(activeHero().id);
-    if (!r) return;
+    if (!readyToTalk(s) || isOR(s)) { toast("Новая история началась со стандартного начала: чтобы придумать своё, нужен ключ ProxyAPI.", 7000); return; }
+    var r = relCarryOn() ? getRel(activeHero().id) : null;
     var past = pastPlots();
     var prompt =
-      "Ты пишешь стартовую сцену новой истории для персонажа " + K.name + " (" + K.short + "). " +
-      "Отношения с героем уже сложились так:\n" + r.text.trim() + "\n\n" +
-      (past ? "ПРОШЛЫЕ СЮЖЕТЫ (не повторяй их события, места и завязки, придумай совершенно новые):\n" + past + "\n\n" : "") +
-      "Придумай свежую завязку и обстановку, которые продолжают отношения, но не являются продолжением прошлых сюжетов. " +
-      "Напиши только текст первого сообщения от персонажа в его стиле (как firstMessage), по-русски, 150–250 слов. " +
-      "Не упоминай, что это новая история, что сюжет новый, и не пересказывай прошлые события. " +
-      "Не называй себя ИИ.";
-    complete(s, prompt, 700, 0.7).then(function (text) {
+      "Ты пишешь первое сообщение НОВОЙ истории для ролевого чата. Ниже описание персонажа и его сюжета:\n\n" + getPersona() + "\n\n" +
+      heroPrompt() + "\n\n" +
+      "СТАНДАРТНОЕ НАЧАЛО (им уже начинали, НЕ повторяй его сцену, место, время, реплики и фразы):\n" + K.firstMessage + "\n\n" +
+      (r ? "Отношения с героем после прошлых историй (учитывай их):\n" + r.text.trim() + "\n\n" : "") +
+      (past ? "ПРОШЛЫЕ ИСТОРИИ (не повторяй их события и завязки):\n" + past + "\n\n" : "") +
+      "Придумай другую стартовую сцену той же завязки (начало первой главы сюжета): другое место, время суток, повод встречи, первое действие и первую реплику персонажа. " +
+      "Пиши строго в манере персонажа из описания: рассказчик романа, о персонаже в третьем лице, о герое на «ты», 3–5 абзацев, 180–300 слов, с обстановкой, звуками, запахами и прямой речью через тире, закончи зацепкой. " +
+      "Выведи только текст сообщения. Не упоминай, что история новая, не пиши заголовков и пояснений, не называй себя ИИ.";
+    showTyping(true, "придумывает начало…"); toast(K.short + " придумывает новое начало истории…", 6000);
+    complete(s, prompt, 1100, 0.95).then(function (text) {
       text = String(text || "").trim();
-      if (text.length < 80) return;
-      // only if still on this story and history is still the default firstMessage
+      if (text.length < 120) throw { empty: true };
       if (state.story !== storyId) return;
       var cur = jget(storyKey("history", storyId), []);
       if (cur.length === 1 && cur[0].content === K.firstMessage) {
         state.history = [{ role: "assistant", content: text, ts: Date.now() }];
         saveHistory();
-        lsSet(storyKey("plot", storyId), "Свежая завязка (сгенерирована).");
         renderAll();
-        toast("Завязка новой истории придумана заново.");
+        toast("Новое начало готово.");
       }
-    }).catch(function () {});
+    }).catch(function () {
+      if (state.story === storyId) toast("Не получилось придумать новое начало, осталось стандартное. Можно создать историю ещё раз.", 9000);
+    }).then(function () { if (!state.busy) showTyping(false); });
   }
 
   function newStory() {
@@ -2064,7 +2065,7 @@
       $("new-story").value = "";
       switchStory(id); storiesEl.hidden = true; inputEl.focus();
       if (note) toast(note, 9000);
-      if (getStories().length > 1 && relCarryOn() && getRel(activeHero().id)) generateFreshOpening(id);
+      if (getStories().length > 1) generateFreshOpening(id);
     }
     var heroIds = relCarryOn() ? heroesInHistory(oldHist) : [];
     var s = getSettings();
