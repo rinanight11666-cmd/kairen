@@ -2008,6 +2008,46 @@
     });
   });
   var relBusy = false;
+
+  function pastPlots() {
+    var out = [];
+    getStories().forEach(function (st) {
+      if (st.id === state.story) return;
+      var p = lsGet(storyKey("plot", st.id), "");
+      if (p && p.trim()) out.push(st.name + ": " + p.trim().slice(0, 500));
+    });
+    return out.join("\n\n");
+  }
+  function generateFreshOpening(storyId) {
+    var s = getSettings();
+    if (!readyToTalk(s) || isOR(s)) return;
+    var r = getRel(activeHero().id);
+    if (!r) return;
+    var past = pastPlots();
+    var prompt =
+      "Ты пишешь стартовую сцену новой истории для персонажа " + K.name + " (" + K.short + "). " +
+      "Отношения с героем уже сложились так:\n" + r.text.trim() + "\n\n" +
+      (past ? "ПРОШЛЫЕ СЮЖЕТЫ (не повторяй их события, места и завязки, придумай совершенно новые):\n" + past + "\n\n" : "") +
+      "Придумай свежую завязку и обстановку, которые продолжают отношения, но не являются продолжением прошлых сюжетов. " +
+      "Напиши только текст первого сообщения от персонажа в его стиле (как firstMessage), по-русски, 150–250 слов. " +
+      "Не упоминай, что это новая история, что сюжет новый, и не пересказывай прошлые события. " +
+      "Не называй себя ИИ.";
+    complete(s, prompt, 700, 0.7).then(function (text) {
+      text = String(text || "").trim();
+      if (text.length < 80) return;
+      // only if still on this story and history is still the default firstMessage
+      if (state.story !== storyId) return;
+      var cur = jget(storyKey("history", storyId), []);
+      if (cur.length === 1 && cur[0].content === K.firstMessage) {
+        state.history = [{ role: "assistant", content: text, ts: Date.now() }];
+        saveHistory();
+        lsSet(storyKey("plot", storyId), "Свежая завязка (сгенерирована).");
+        renderAll();
+        toast("Завязка новой истории придумана заново.");
+      }
+    }).catch(function () {});
+  }
+
   function newStory() {
     if (relBusy) return;
     var name = $("new-story").value.trim() || ("История " + (getStories().length + 1));
@@ -2017,6 +2057,7 @@
       $("new-story").value = "";
       switchStory(id); storiesEl.hidden = true; inputEl.focus();
       if (note) toast(note, 9000);
+      if (getStories().length > 1 && relCarryOn() && getRel(activeHero().id)) generateFreshOpening(id);
     }
     var heroIds = relCarryOn() ? heroesInHistory(oldHist) : [];
     var s = getSettings();
