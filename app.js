@@ -805,6 +805,21 @@
   }
   function hideError() { bannerEl.hidden = true; bannerEl.innerHTML = ""; }
 
+  /* ================= проверка обновлений: окно на компьютере и приложение на телефоне долго держат старые файлы ================= */
+  function myVersion() { var s = document.querySelector('script[src*="app.js"]'); var m = s && /[?&]v=([^&"']+)/.exec(s.getAttribute("src")); return m ? m[1] : ""; }
+  function checkUpdate() {
+    if (!/^https?:/.test(location.protocol) || state.busy) return;
+    var mine = myVersion(); if (!mine) return;
+    fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (html) {
+      var m = /app\.js\?v=([^"'&]+)/.exec(html || ""); if (!m || m[1] === mine) return;
+      showError("Вышло обновление приложения.", false, { label: "Обновить", fn: function () { location.replace(location.pathname + "?u=" + Date.now() + location.hash); } });
+    }).catch(function () {});
+  }
+  try { if (/[?&]u=\d/.test(location.search)) history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+  setTimeout(checkUpdate, 4000);
+  setInterval(checkUpdate, 5 * 60 * 1000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) checkUpdate(); });
+
   /* ================= книга мира ================= */
   function getWorld() { var w = jget(LS.world, []); return Array.isArray(w) ? w : []; }
   function worldFor(recent) {
