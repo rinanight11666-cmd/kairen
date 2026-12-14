@@ -886,6 +886,17 @@
   }
 
   // одиночный запрос без потока (летопись, описание для рисунка)
+  // длинные тексты (сюжет, начало) — потоком, чтобы соединение не обрывалось по тайм-ауту
+  function completeStream(s, prompt, maxTokens, temp, onProgress) {
+    var acc = "";
+    return fetch(endpoint(s), {
+      method: "POST", headers: headers(s),
+      body: JSON.stringify({ model: s.model, messages: [{ role: "user", content: prompt }], stream: true, temperature: temp == null ? 0.3 : temp, max_tokens: maxTokens || 900 })
+    }).then(function (res) {
+      if (!res.ok) return res.text().then(function (tx) { var b = null; try { b = JSON.parse(tx); } catch (e) { b = tx; } throw { http: res.status, body: b }; });
+      return readStream(res, function (d) { acc += d; if (onProgress) onProgress(acc); });
+    }).then(function () { return acc; });
+  }
   function complete(s, prompt, maxTokens, temp) {
     return fetch(endpoint(s), {
       method: "POST", headers: headers(s),
@@ -2116,12 +2127,15 @@
     function fallback(msg) {
       done();
       if (state.story === storyId && (!state.history.length || (state.history.length === 1 && state.history[0].content === K.firstMessage))) { greet(); }
-      if (msg && state.story === storyId) toast(msg, 10000);
+      if (msg && state.story === storyId) showError(msg, false);
     }
     var timer = setTimeout(function () { fallback("Модель думает слишком долго, история началась со стандартного начала" + (getArc(storyId) ? "." : " и прежнего сюжета.") + " Можно создать её ещё раз или сменить модель."); }, withArc ? 240000 : 90000);
-    var arcStep = withArc ? complete(s, arcPrompt(storyId), 3200, 1.0).then(function (arc) {
+    var lastText = "";
+    var arcStep = withArc ? completeStream(s, arcPrompt(storyId), 3200, 1.0, function (t) {
+      lastText = t; if (pending && state.story === storyId) showTyping(true, "придумывает сюжет… " + Math.min(99, Math.round(t.length / 55)) + "%");
+    }).then(function (arc) {
       arc = stripMarks(String(arc || "").trim()).replace(/^```[a-z]*\s*|```$/g, "").trim();
-      if (arc.length < 600 || !/ГЛАВ/i.test(arc)) throw { badArc: true };
+      if (arc.length < 600 || !/ГЛАВ/i.test(arc)) throw { badArc: true, got: arc };
       if (arc.indexOf("СЮЖЕТ") !== 0) arc = "СЮЖЕТ «" + (currentStory() ? currentStory().name : "Новая история") + "» (держись его, веди по главам)\n" + arc;
       if (!pending) return;
       lsSet(storyKey("arc", storyId), arc);
@@ -2139,7 +2153,7 @@
           "Придумай другую стартовую сцену той же завязки (начало первой главы сюжета): другое место, время суток, повод встречи, первое действие и первую реплику персонажа. ") +
         "Пиши строго в манере персонажа из описания: рассказчик романа, о персонаже в третьем лице, о герое на «ты», 3–5 абзацев, 180–300 слов, с обстановкой, звуками, запахами и прямой речью через тире, закончи зацепкой. " +
         "Выведи только текст сообщения. Не раскрывай ИСТИНУ, не упоминай, что история новая, не пиши заголовков и пояснений, не называй себя ИИ.";
-      return complete(s, prompt, 1100, 0.95);
+      return completeStream(s, prompt, 1100, 0.95);
     }).then(function (text) {
       if (text === null) return;
       clearTimeout(timer);
@@ -2154,8 +2168,10 @@
     }).catch(function (e) {
       clearTimeout(timer);
       if (!pending) return;
-      if (e && e.badArc) fallback("Не получилось придумать новый сюжет, история пошла по прежнему. Можно создать её ещё раз или сменить модель.");
-      else fallback("Не получилось придумать начало, история началась со стандартного" + (getArc(storyId) ? ", но сюжет у неё новый." : ".") + " Можно создать её ещё раз.");
+      var why = e && e.badArc ? (e.got ? "модель ответила не сюжетом: «" + String(e.got).replace(/\s+/g, " ").slice(0, 140) + "…»" : "модель вернула пустой ответ")
+        : callErrText(e, s, "ошибка").replace(/^ошибка\s*\((код \d+)\):\s*/, "$1: ").replace(/^ошибка:?\s*/, "").replace(/\.$/, "");
+      if (e && e.badArc) fallback("Не получилось придумать новый сюжет (" + why + "). История пошла по прежнему. Можно создать её ещё раз или сменить модель.");
+      else fallback("Не получилось придумать " + (withArc && !getArc(storyId) ? "сюжет" : "начало") + " (" + why + "). История началась со стандартного" + (getArc(storyId) ? ", но сюжет у неё новый." : ".") + " Можно создать её ещё раз.");
     });
   }
 
