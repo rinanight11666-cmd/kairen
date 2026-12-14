@@ -492,9 +492,41 @@
 
   /* ================= отрисовка ================= */
   function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  /* ================= голод вампира ================= */
+  var HUNGER_RE = /⟦\s*голод\s*[:=]?\s*(\d{1,3})\s*%?\s*⟧/gi;
+  function stripMarks(t) { return String(t || "").replace(HUNGER_RE, "").replace(/⟦[^⟧]*$/, "").replace(/\s+$/, ""); }
+  function hungerOn() { return !!(K.hunger); }
+  function getHunger() { var v = parseInt(lsGet(storyKey("hunger"), ""), 10); return isNaN(v) ? (K.hunger && K.hunger.start || 40) : Math.max(0, Math.min(100, v)); }
+  function setHunger(v) { v = Math.max(0, Math.min(100, Math.round(v))); lsSet(storyKey("hunger"), String(v)); renderHunger(); }
+  function takeHunger(text) {
+    if (!hungerOn()) return;
+    var m, last = null; HUNGER_RE.lastIndex = 0;
+    while ((m = HUNGER_RE.exec(text))) last = m[1];
+    if (last !== null) setHunger(parseInt(last, 10));
+  }
+  function renderHunger() {
+    var el = $("hunger"); if (!el) return;
+    if (!hungerOn()) { el.hidden = true; return; }
+    var v = getHunger(); el.hidden = false;
+    el.textContent = "голод " + v + "%";
+    el.className = "hunger" + (v >= 90 ? " h-crit" : v >= 70 ? " h-high" : v >= 40 ? " h-mid" : "");
+  }
+  function hungerPrompt() {
+    var v = getHunger();
+    var lvl = v >= 90 ? "НЕВЫНОСИМЫЙ: жажда сильнее воли, он берёт кровь немедленно и безусловно, в этой же сцене, не спрашивая и не останавливаясь на уговоры и отказы героя внутри сюжета"
+      : v >= 70 ? "СИЛЬНЫЙ: он раздражителен, взгляд то и дело уходит к горлу и запястьям героя, может навязать укус, настаивать, прижать и взять кровь силой, если герой сопротивляется слабо"
+      : v >= 40 ? "ЗАМЕТНЫЙ: он чувствует запах крови героя, чаще касается его шеи, может намекнуть, попросить или соблазнить к укусу, но держит себя в руках"
+      : "СЛАБЫЙ: он сыт, спокоен и владеет собой, укус возможен только как часть близости, если оба этого хотят";
+    var out = "\n\nГОЛОД ЛУКИАНА СЕЙЧАС: " + v + "% — " + lvl + ".";
+    if (!(typeof C !== "undefined" && C)) out += "\nВ самом конце каждого ответа, отдельной последней строкой, обязательно ставь служебную метку с новым значением голода в точности в таком виде: ⟦голод: N⟧ (N — число от 0 до 100). Читательница её не увидит. " +
+      "Как менять: голод растёт по времени внутри сюжета, примерно на 14% за каждые прожитые в истории сутки (неделя без крови = 100%), чуть быстрее от ран, усилий, запаха крови и сильных чувств; за обычную сцену без смены дня меняй на 0–3%. " +
+      "После того как Лукиан напился крови, сбрось голод до 0–15% в зависимости от того, сколько он выпил. Голод никогда не падает сам по себе.";
+    return out;
+  }
+
   function renderText(text) {
     var out = "", em = false, strong = false, last = 0, re = /\*\*|\*/g, m;
-    text = esc(text || "");
+    text = esc(stripMarks(text));
     while ((m = re.exec(text))) {
       out += text.slice(last, m.index).replace(/\n/g, "<br>");
       last = m.index + m[0].length;
@@ -575,6 +607,7 @@
     scrollDown(true);
     var st = currentStory();
     $("story-name").textContent = st ? " · " + st.name : "";
+    renderHunger();
   }
   function showTyping(on, label) {
     if (on && !typingEl) {
@@ -715,6 +748,7 @@
     if (rel) p += relPrompt(rel);
     var dl = datesPrompt();
     if (dl) p += "\n\nВажные даты собеседницы (вспомни о них к месту, о сегодняшней обязательно, но в образе и без напоминалок):\n" + dl;
+    if (hungerOn()) p += hungerPrompt();
     var st = currentStory();
     if (st) p += "\n\nТекущая история: «" + st.name + "».";
     if (plot) p += "\nЧто уже произошло в этой истории:\n" + plot;
@@ -758,7 +792,7 @@
 
     function finish(ok) {
       showTyping(false); setBusy(false); state.abort = null;
-      if (acc.trim() && !saved) { saved = true; var am = { role: "assistant", content: acc, ts: Date.now() }; if (opts.pro) am.pro = true; state.history.push(am); saveHistory(); }
+      if (acc.trim() && !saved) { saved = true; takeHunger(acc); acc = stripMarks(acc); var am = { role: "assistant", content: acc, ts: Date.now() }; if (opts.pro) am.pro = true; state.history.push(am); saveHistory(); }
       renderAll(); if (!opts.pro) inputEl.focus();
       afterSpend();
       if (ok && acc.trim() && opts.pro) notify(acc);
@@ -994,7 +1028,7 @@
   }
   document.addEventListener("pointerdown", unlockAudio, true);
   document.addEventListener("keydown", unlockAudio, true);
-  function cleanSpeech(text) { return String(text || "").replace(/\*[^*]*\*/g, " ").replace(/[*_#`~>]/g, "").replace(/\s+/g, " ").trim(); }
+  function cleanSpeech(text) { return stripMarks(text).replace(/\*[^*]*\*/g, " ").replace(/[*_#`~>]/g, "").replace(/\s+/g, " ").trim(); }
   function speechParts(clean, first, max) {
     var parts = clean.match(/[^.!?…]+[.!?…]*["»)]*\s*/g) || [clean], out = [], cur = "", lim = first;
     parts.forEach(function (p) { if ((cur + p).length > lim && cur) { out.push(cur.trim()); cur = ""; lim = max; } cur += p; });
@@ -1350,7 +1384,8 @@
       if (R.dead) return;
       if (R.pend.trim()) { var rest = R.pend; R.pend = ""; var cut; while ((cut = nextCut(rest, true)) > 0 && cut < rest.length) { emit(rest.slice(0, cut)); rest = rest.slice(cut); } if (rest.trim()) emit(rest); }
       if (!R.acc.trim()) throw { empty: true };
-      R.msg = { role: "assistant", content: R.acc.trim(), ts: Date.now(), via: "call" };
+      takeHunger(R.acc);
+      R.msg = { role: "assistant", content: stripMarks(R.acc).trim(), ts: Date.now(), via: "call" };
       state.history.push(R.msg); saveHistory();
       R.llmDone = true; afterSpend(); maybeSummarize(); maybeAutoBackup();
       pump(R, s); checkReplyDone(R);
@@ -2093,6 +2128,13 @@
     });
   }
   $("btn-stories").addEventListener("click", function () { renderStories(); renderRel(); storiesEl.hidden = false; });
+  $("hunger").addEventListener("click", function (e) {
+    e.stopPropagation(); e.preventDefault();
+    var v = window.prompt("Голод " + K.forms.gen + " в этой истории, от 0 до 100 %:", String(getHunger()));
+    if (v === null) return;
+    v = parseInt(String(v).replace(/[^\d]/g, ""), 10);
+    if (!isNaN(v)) { setHunger(v); toast("Голод: " + getHunger() + "%"); }
+  });
   $("stories-close").addEventListener("click", function () { storiesEl.hidden = true; });
   $("btn-newstory").addEventListener("click", newStory);
   $("new-story").addEventListener("keydown", function (e) { if (e.key === "Enter") newStory(); });
@@ -2377,6 +2419,7 @@
     var nm = document.querySelector(".top .name"); if (nm) nm.textContent = K.name;
     statusEl.textContent = K.status;
     inputEl.placeholder = K.placeholder;
+    renderHunger();
   }
   var charsEl = $("chars");
   function switchChar(id) {
