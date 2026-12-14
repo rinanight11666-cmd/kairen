@@ -731,6 +731,7 @@
     var withPhoto = lastUser >= 0 && tail[lastUser].media && lastUser === tail.length - 1;
     var msgs = tail.map(function (m, i) {
       var text = m.content || "";
+      if (m.via === "call" && text) text = "(голосом, по телефону) " + text;
       if (m.media && !(withPhoto && i === lastUser)) text = (text ? text + "\n" : "") + "[" + userName() + " " + heroVerb() + " тебе фото]";
       return { role: m.role, content: text };
     });
@@ -743,6 +744,9 @@
     });
   }
 
+  // короткие ответы из звонков и короткие реплики собеседницы не должны сбивать манеру персонажа
+  var STYLE_AFTER_CALL = "Реплики с пометкой «(голосом, по телефону)» были сказаны во время голосового звонка, поэтому они короткие. Звонок закончился, это снова переписка: возвращайся к своей полной манере повествования и не подражай коротким телефонным репликам.";
+  var STYLE_ANCHOR = "Напоминание о стиле (не отвечай на него): пиши в своей обычной манере из описания персонажа — связным живым текстом, с действиями, обстановкой, ощущениями и прямой речью, по объёму как в начале истории. Не отвечай обрывками и короткими рублеными фразами. Короче можно, только если собеседница сама просто болтает или просит покороче. Сохраняй ум, характер и память персонажа, продолжай сюжет.";
   function requestReply(opts) {
     opts = opts || {};
     var s = getSettings();
@@ -775,6 +779,9 @@
 
     return prefetchBalance(s).then(function () { return buildMessages(s); }).then(function (bm) {
       if (bm.vision) statusEl.textContent = "смотрит на фото…";
+      if (bm.messages.some(function (m) { return typeof m.content === "string" && m.content.indexOf("(голосом, по телефону) ") === 0; }))
+        bm.messages.push({ role: "system", content: STYLE_AFTER_CALL });
+      bm.messages.push({ role: "system", content: STYLE_ANCHOR });
       if (opts.extra) bm.messages.push({ role: "system", content: opts.extra });
       return fetch(endpoint(s), {
         method: "POST", signal: ctrl.signal, headers: headers(s),
