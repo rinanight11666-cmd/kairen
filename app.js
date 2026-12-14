@@ -512,6 +512,51 @@
   /* ================= отрисовка ================= */
   function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   /* ================= голод вампира ================= */
+  /* ================= прогресс отношений (у каждого героя свой) ================= */
+  var BOND_RE = /⟦\s*связь\s*[:=]?\s*([^⟧]*)⟧/gi;
+  var BOND_KEYS = [["t", "Доверие"], ["p", "Страсть"], ["a", "Привязанность"]];
+  function bondKey(charId, heroId) { return charPrefix(charId) + "bond." + heroId; }
+  function bondStartFor(c) { var b = (c && c.bondStart) || {}; return { t: b.t != null ? b.t : 10, p: b.p != null ? b.p : 10, a: b.a != null ? b.a : 5 }; }
+  function getBond(charId, heroId) {
+    var c = findChar(charId) || CH, d = bondStartFor(c), v = jget(bondKey(charId, heroId), null);
+    if (!v || typeof v !== "object") return { t: d.t, p: d.p, a: d.a, ts: 0, fresh: true };
+    ["t", "p", "a"].forEach(function (k) { if (typeof v[k] !== "number" || isNaN(v[k])) v[k] = d[k]; });
+    return v;
+  }
+  function setBond(charId, heroId, v) { jset(bondKey(charId, heroId), { t: v.t, p: v.p, a: v.a, ts: Date.now() }); }
+  function bondStage(b) {
+    var avg = (b.t + b.p + b.a) / 3;
+    if (b.p >= 60 && b.t < 30) return "Опасное влечение";
+    if (b.t >= 60 && b.p < 30 && b.a >= 40) return "Дружба";
+    if (avg < 12) return "Незнакомцы";
+    if (avg < 25) return "Знакомство";
+    if (avg < 40) return "Интерес";
+    if (avg < 55) return "Влечение";
+    if (avg < 70) return "Близость";
+    if (avg < 85) return "Глубокая связь";
+    return "Любовь";
+  }
+  function takeBond(text) {
+    var m, last = null; BOND_RE.lastIndex = 0;
+    while ((m = BOND_RE.exec(text))) last = m[1];
+    if (last === null) return;
+    var h = activeHero().id, old = getBond(CH.id, h), nv = { t: old.t, p: old.p, a: old.a }, got = false;
+    var named = { "довер": "t", "страст": "p", "привяз": "a" }, re = /(довер|страст|привяз)[а-яё]*\s*[:=]?\s*(\d{1,3})/gi, x;
+    while ((x = re.exec(last))) { nv[named[x[1].toLowerCase()]] = parseInt(x[2], 10); got = true; }
+    if (!got) { var nums = last.match(/\d{1,3}/g) || []; if (nums.length >= 3) { nv.t = +nums[0]; nv.p = +nums[1]; nv.a = +nums[2]; got = true; } }
+    if (!got) return;
+    ["t", "p", "a"].forEach(function (k) { var d = nv[k] - old[k]; if (d > 15) nv[k] = old[k] + 15; if (d < -15) nv[k] = old[k] - 15; nv[k] = Math.max(0, Math.min(100, Math.round(nv[k]))); });
+    setBond(CH.id, h, nv);
+  }
+  function bondPrompt() {
+    var h = activeHero(), b = getBond(CH.id, h.id);
+    var out = "\n\nОТНОШЕНИЯ С ГЕРОЕМ (" + h.name + ") СЕЙЧАС: доверие " + b.t + ", страсть " + b.p + ", привязанность " + b.a + " из 100 — стадия «" + bondStage(b) + "». " +
+      "Веди себя в соответствии с этим уровнем (насколько открыт, насколько тянется, насколько дорожит), показывай это поведением, а не цифрами. Отношения меняются постепенно и честно: их можно заслужить и потерять.";
+    if (!(typeof C !== "undefined" && C)) out += "\nВ самом конце каждого ответа, последней строкой" + (hungerOn() ? " (после метки голода)" : "") + ", обязательно ставь служебную метку в точности в таком виде: ⟦связь: доверие N, страсть N, привязанность N⟧. Читательница её не увидит. " +
+      "Меняй значения по тому, что произошло в этой сцене: за обычный ответ на 0–3, за признание, защиту, первую близость, предательство, ложь, ссору или грубость — до 8–10. Значения могут и падать. Если ничего не изменилось, повтори прежние.";
+    return out;
+  }
+
   var HUNGER_RE = /⟦\s*голод\s*[:=]?\s*(\d{1,3})\s*%?\s*⟧/gi;
   // служебные абзацы, которые модель иногда выдаёт в начале или в конце ответа («Отвечай в формате…», «Напоминание о стиле…»)
   var META_START = /^\s*[\[(]?\s*(напоминани|отвечай|отвечаю|пиши|пишу|веди|продолжай|продолжаю|стиль|формат|примечани|инструкц|служебн|заметка|note|ooc|вне роли|ок,? продолжаю|понял|поняла|хорошо,? продолж|не используй|используй|не пиши|не упоминай|не называй|избегай|помни|важно|правило|соблюдай|сохраняй|следи|учитывай|держись)/i;
@@ -536,7 +581,7 @@
     while (parts.length > 1 && isMetaPara(parts[parts.length - 1])) parts.pop();
     return parts.join("\n\n");
   }
-  function stripMarks(t) { return cleanMeta(String(t || "").replace(HUNGER_RE, "").replace(/⟦[^⟧]*$/, "")).replace(/\s+$/, "").replace(/^\s+/, ""); }
+  function stripMarks(t) { return cleanMeta(String(t || "").replace(HUNGER_RE, "").replace(BOND_RE, "").replace(/⟦[^⟧]*$/, "")).replace(/\s+$/, "").replace(/^\s+/, ""); }
   function hungerOn() { return !!(K.hunger); }
   function getHunger() { var v = parseInt(lsGet(storyKey("hunger"), ""), 10); return isNaN(v) ? (K.hunger && K.hunger.start || 40) : Math.max(0, Math.min(100, v)); }
   function setHunger(v) { v = Math.max(0, Math.min(100, Math.round(v))); lsSet(storyKey("hunger"), String(v)); renderHunger(); }
@@ -793,6 +838,7 @@
     p += "\n\nКАК ЧИТАТЬ СООБЩЕНИЯ СОБЕСЕДНИЦЫ: прямая речь её героя — то, что он говорит вслух; персонаж это слышит. Текст в звёздочках *…* — это действия, мысли, чувства и воспоминания её героя, написанные для рассказчика. Персонаж НЕ знает мыслей, чувств, намерений, воспоминаний и тайн героя: он видит только действия и то, что заметно снаружи (выражение лица, жесты, взгляд, румянец, дрожь, интонацию, паузы), и слышит только сказанное вслух. О внутреннем он может лишь догадываться по этим признакам — и может ошибаться. Никогда не отвечай на невысказанную мысль как на слова, не цитируй и не пересказывай её, не называй вслух чувство или причину, о которой герой промолчал. Ты как рассказчик можешь использовать мысли героя только для того, чтобы точнее описать, как его состояние выглядит со стороны.";
     p += pacePrompt();
     if (hungerOn()) p += hungerPrompt();
+    p += bondPrompt();
     var st = currentStory();
     if (st) p += "\n\nТекущая история: «" + st.name + "».";
     if (plot) p += "\nЧто уже произошло в этой истории:\n" + plot;
@@ -836,7 +882,7 @@
 
     function finish(ok) {
       showTyping(false); setBusy(false); state.abort = null;
-      if (acc.trim() && !saved) { saved = true; takeHunger(acc); acc = stripMarks(acc); var am = { role: "assistant", content: acc, ts: Date.now() }; if (opts.pro) am.pro = true; state.history.push(am); saveHistory(); }
+      if (acc.trim() && !saved) { saved = true; takeHunger(acc); takeBond(acc); acc = stripMarks(acc); var am = { role: "assistant", content: acc, ts: Date.now() }; if (opts.pro) am.pro = true; state.history.push(am); saveHistory(); }
       renderAll(); if (!opts.pro) inputEl.focus();
       afterSpend();
       if (ok && acc.trim() && opts.pro) notify(acc);
@@ -1440,7 +1486,7 @@
       if (R.dead) return;
       if (R.pend.trim()) { var rest = R.pend; R.pend = ""; var cut; while ((cut = nextCut(rest, true)) > 0 && cut < rest.length) { emit(rest.slice(0, cut)); rest = rest.slice(cut); } if (rest.trim()) emit(rest); }
       if (!R.acc.trim()) throw { empty: true };
-      takeHunger(R.acc);
+      takeHunger(R.acc); takeBond(R.acc);
       R.msg = { role: "assistant", content: stripMarks(R.acc).trim(), ts: Date.now(), via: "call" };
       state.history.push(R.msg); saveHistory();
       R.llmDone = true; afterSpend(); maybeSummarize(); maybeAutoBackup();
@@ -1940,7 +1986,7 @@
       var lines = t.replace(/^\s+/, "").split("\n"), title = lines.shift().replace(/^[#*\s«"]+|[*»"\s]+$/g, "").slice(0, 80);
       var text = lines.join("\n").replace(/^\s+/, "");
       if (!text) { text = t; title = "Письмо"; }
-      var ls = getLetters(); var l = { id: newId("lt"), ts: Date.now(), title: title, text: text, read: false }; ls.push(l); setLetters(ls);
+      var ls = getLetters(); var l = { id: newId("lt"), ts: Date.now(), title: title, text: text, read: false, hero: activeHero().id }; ls.push(l); setLetters(ls);
       if (manual) openLetter(l.id); else { notify("Новое письмо: " + title); if (!lettersEl.hidden) renderLetters(); }
     }).catch(function (e) {
       if (manual) showError("Письмо не получилось" + (e && e.http ? ": " + friendlyError(e.http, e.body, null, s) : ". Попробуй ещё раз."), false);
@@ -2567,7 +2613,6 @@
       var nm = document.createElement("span"); nm.className = "char-name"; nm.textContent = name;
       var tg = document.createElement("span"); tg.className = "char-tag"; tg.textContent = c.tagline || "";
       var mt = document.createElement("span"); mt.className = "char-meta";
-      var cnt = charMsgCount(c.id);
       mt.textContent = c.id === CH.id ? "сейчас" : (cnt ? cnt + " сообщ." : "новый чат");
       tx.appendChild(nm); tx.appendChild(tg); tx.appendChild(mt);
       card.appendChild(im); card.appendChild(tx);
@@ -2575,7 +2620,146 @@
       list.appendChild(card);
     });
   }
-  $("btn-chars").addEventListener("click", function () { renderChars(); charsEl.hidden = false; });
+  $("btn-chars").addEventListener("click", function () { openHub("chars"); });
+  /* ================= общее меню: персонажи и прогресс, письма, фото ================= */
+  var hubEl = $("hub"), hubTab = "chars";
+  function openHub(tab) { closeMenu(); hubTab = tab || hubTab || "chars"; renderHub(); hubEl.hidden = false; }
+  function hubHero() { return activeHero(); }
+  function allLetters(heroId) {
+    var out = [];
+    CHARS.forEach(function (c) {
+      var ls = jget(charPrefix(c.id) + "letters", []); if (!Array.isArray(ls)) return;
+      ls.forEach(function (l) { if ((l.hero || "me") === heroId) out.push({ c: c, l: l }); });
+    });
+    return out.sort(function (x, y) { return y.l.ts - x.l.ts; });
+  }
+  function allMedia(heroId) {
+    var art = [], mine = [];
+    CHARS.forEach(function (c) {
+      var p = charPrefix(c.id), st = jget(p + "stories", []); if (!Array.isArray(st)) return;
+      st.forEach(function (sx) {
+        var hs = jget(p + "history." + sx.id, []), lastHero = "me"; if (!Array.isArray(hs)) return;
+        hs.forEach(function (m) {
+          if (m.role === "user") lastHero = m.hero || "me";
+          if (!m.media) return;
+          var who = m.role === "user" ? (m.hero || "me") : lastHero;
+          if (who !== heroId) return;
+          (m.role === "user" ? mine : art).push({ c: c, id: m.media, ts: m.ts, story: sx.name });
+        });
+      });
+    });
+    var byTs = function (x, y) { return y.ts - x.ts; };
+    return { art: art.sort(byTs), mine: mine.sort(byTs) };
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function renderHub() {
+    var h = hubHero();
+    // герои
+    var hs = $("hub-heroes"); hs.innerHTML = "";
+    heroList().forEach(function (x) {
+      var b = el("button", "hub-hero" + (x.id === h.id ? " on" : "")); b.type = "button";
+      var f = el("span", "hero-face"); faceInto(f, x); b.appendChild(f); b.appendChild(el("span", "", x.name));
+      b.onclick = function () { setActiveHero(x.id); renderHub(); toast("Теперь ты играешь за: " + x.name); };
+      hs.appendChild(b);
+    });
+    // вкладки
+    var unread = allLetters(h.id).filter(function (o) { return !o.l.read; }).length;
+    $("hub-letters-badge").hidden = !unread; $("hub-letters-badge").textContent = unread || "";
+    Array.prototype.forEach.call(document.querySelectorAll("#hub .hub-tabs button"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === hubTab); });
+    ["chars", "letters", "photos"].forEach(function (t) { $("hub-" + t).hidden = t !== hubTab; });
+    $("hub-letter").hidden = true;
+    if (hubTab === "chars") renderHubChars(h);
+    if (hubTab === "letters") renderHubLetters(h);
+    if (hubTab === "photos") renderHubPhotos(h);
+  }
+  function renderHubChars(h) {
+    var box = $("hub-chars"); box.innerHTML = "";
+    box.appendChild(el("p", "hint", "Прогресс отношений героя «" + h.name + "» с каждым персонажем. У каждого героя он свой и меняется по ходу историй."));
+    CHARS.forEach(function (c) {
+      var b = getBond(c.id, h.id), cur = c.id === CH.id;
+      var card = el("div", "hub-char" + (cur ? " current" : ""));
+      var top = el("div", "hub-char-top");
+      var im = el("img"); im.src = c.portrait || "portrait_256.png"; im.alt = "";
+      var tx = el("div", "hub-char-txt");
+      tx.appendChild(el("div", "char-name", c.name || c.id));
+      var cnt = charMsgCount(c.id);
+      tx.appendChild(el("div", "hub-stage", bondStage(b) + (b.fresh ? " · как в начале истории" : "")));
+      tx.appendChild(el("div", "char-meta", cur ? "сейчас открыт" : (cnt ? cnt + " сообщ." : "новый чат")));
+      top.appendChild(im); top.appendChild(tx);
+      var go = el("button", cur ? "ghost small" : "primary small", cur ? "Открыт" : "Перейти"); go.type = "button"; go.disabled = cur;
+      go.onclick = function () { hubEl.hidden = true; switchChar(c.id); };
+      top.appendChild(go);
+      card.appendChild(top);
+      BOND_KEYS.forEach(function (k) {
+        var row = el("div", "bond-row bond-" + k[0]);
+        row.appendChild(el("span", "bond-lbl", k[1]));
+        var bar = el("span", "bond-bar"), fill = el("span", "bond-fill"); fill.style.width = b[k[0]] + "%"; bar.appendChild(fill);
+        row.appendChild(bar); row.appendChild(el("span", "bond-num", String(b[k[0]])));
+        card.appendChild(row);
+      });
+      if (c.id === "darvel") {
+        var st = lsGet(charPrefix("darvel") + "currentStory", ""), hv = st ? parseInt(lsGet(charPrefix("darvel") + "hunger." + st, ""), 10) : NaN;
+        if (!isNaN(hv)) card.appendChild(el("div", "char-meta hub-hunger", "Голод в текущей истории: " + hv + "%"));
+      }
+      var rs = el("button", "link-btn", "Сбросить прогресс"); rs.type = "button";
+      rs.onclick = function () { if (window.confirm("Сбросить прогресс отношений «" + h.name + "» и «" + (c.short || c.name) + "» к началу?")) { lsSet(bondKey(c.id, h.id), ""); renderHub(); } };
+      card.appendChild(rs);
+      box.appendChild(card);
+    });
+  }
+  function renderHubLetters(h) {
+    var box = $("hub-letters"); box.innerHTML = "";
+    var all = allLetters(h.id);
+    if (!all.length) { box.appendChild(el("p", "hint", "Писем для героя «" + h.name + "» пока нет. Персонажи пишут их сами по ходу историй, или попроси письмо в меню «⋯» → «Письма».")); return; }
+    all.forEach(function (o) {
+      var b = el("button", "char-card letter-card" + (o.l.read ? "" : " unread")); b.type = "button";
+      var im = el("img"); im.src = o.c.portrait || "portrait_256.png"; im.alt = ""; b.appendChild(im);
+      var tx = el("span", "char-txt");
+      tx.appendChild(el("span", "char-name", o.l.title || "Письмо"));
+      tx.appendChild(el("span", "char-tag clamp", cleanSpeech(o.l.text).slice(0, 140)));
+      tx.appendChild(el("span", "char-meta", (o.c.short || o.c.name) + " · " + fmtDate(o.l.ts) + (o.l.read ? "" : " · новое")));
+      b.appendChild(tx);
+      b.onclick = function () { openHubLetter(o.c, o.l.id); };
+      box.appendChild(b);
+    });
+  }
+  function openHubLetter(c, id) {
+    var key = charPrefix(c.id) + "letters", ls = jget(key, []), l = ls.filter(function (x) { return x.id === id; })[0]; if (!l) return;
+    if (!l.read) { l.read = true; jset(key, ls); if (c.id === CH.id) updateBadges(); }
+    $("hub-letter-from").textContent = (c.name || c.id) + " · " + fmtDate(l.ts);
+    $("hub-letter-title").textContent = l.title || "Письмо";
+    $("hub-letter-text").innerHTML = renderText(l.text);
+    ["chars", "letters", "photos"].forEach(function (t) { $("hub-" + t).hidden = true; });
+    $("hub-letter").hidden = false; $("hub-letter").scrollIntoView({ block: "start" });
+  }
+  function photoGrid(list, title, empty) {
+    var wrap = el("div", "hub-photos-sec");
+    wrap.appendChild(el("h3", "", title + (list.length ? " · " + list.length : "")));
+    if (!list.length) { wrap.appendChild(el("p", "hint", empty)); return wrap; }
+    var grid = el("div", "hub-grid");
+    list.forEach(function (o) {
+      var cell = el("button", "hub-ph"); cell.type = "button"; cell.title = (o.c.short || o.c.name) + " · " + (o.story || "") + " · " + fmtDate(o.ts);
+      var im = el("img"); im.alt = ""; im.loading = "lazy"; cell.appendChild(im);
+      cell.appendChild(el("span", "hub-ph-tag", o.c.short || o.c.name));
+      mediaGet(o.id).then(function (d) { if (d) { im.src = d; cell.onclick = function () { openViewer(d); }; } else { cell.classList.add("gone"); } });
+      grid.appendChild(cell);
+    });
+    wrap.appendChild(grid);
+    return wrap;
+  }
+  function renderHubPhotos(h) {
+    var box = $("hub-photos"); box.innerHTML = "";
+    var m = allMedia(h.id);
+    box.appendChild(photoGrid(m.art, "Рисунки сцен", "Рисунков пока нет: в меню «⋯» есть «Нарисовать сцену»."));
+    box.appendChild(photoGrid(m.mine, "Твои фото", "Ты ещё не отправляла фото в переписке за героя «" + h.name + "»."));
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("#hub .hub-tabs button"), function (b) {
+    b.addEventListener("click", function () { hubTab = b.getAttribute("data-tab"); renderHub(); });
+  });
+  $("hub-letter-back").addEventListener("click", function () { hubTab = "letters"; renderHub(); });
+  $("hub-close").addEventListener("click", function () { hubEl.hidden = true; });
+  hubEl.addEventListener("keydown", function (e) { if (e.key === "Escape") hubEl.hidden = true; });
+  $("btn-hub").addEventListener("click", function () { openHub("chars"); });
   $("chars-close").addEventListener("click", function () { charsEl.hidden = true; });
   charsEl.addEventListener("keydown", function (e) { if (e.key === "Escape") charsEl.hidden = true; });
   /* ---------- герои: переключатель и редактор ---------- */
