@@ -506,7 +506,22 @@
   function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   /* ================= голод вампира ================= */
   var HUNGER_RE = /⟦\s*голод\s*[:=]?\s*(\d{1,3})\s*%?\s*⟧/gi;
-  function stripMarks(t) { return String(t || "").replace(HUNGER_RE, "").replace(/⟦[^⟧]*$/, "").replace(/\s+$/, ""); }
+  // служебные абзацы, которые модель иногда выдаёт в начале или в конце ответа («Отвечай в формате…», «Напоминание о стиле…»)
+  var META_START = /^\s*[\[(]?\s*(напоминани|отвечай|отвечаю|пиши|пишу|веди|продолжай|продолжаю|стиль|формат|примечани|инструкц|служебн|заметка|note|ooc|вне роли|\(вне|ок,? продолжаю|понял|поняла|хорошо,? продолж)/i;
+  var META_WORDS = /(формат|стил|манер|повествован|инструкц|напоминани|описани[ея] персонаж|сюжет дальше|не тормози|без отклонений|в роли|как рассказчик|правил)/i;
+  function isMetaPara(par) {
+    var t = par.trim();
+    if (!t || t.length > 320) return false;
+    if (/^[—–-]\s/.test(t)) return false; // прямая речь
+    return META_START.test(t) && META_WORDS.test(t);
+  }
+  function cleanMeta(t) {
+    var parts = String(t || "").split(/\n\s*\n/);
+    while (parts.length > 1 && isMetaPara(parts[0])) parts.shift();
+    while (parts.length > 1 && isMetaPara(parts[parts.length - 1])) parts.pop();
+    return parts.join("\n\n");
+  }
+  function stripMarks(t) { return cleanMeta(String(t || "").replace(HUNGER_RE, "").replace(/⟦[^⟧]*$/, "")).replace(/\s+$/, "").replace(/^\s+/, ""); }
   function hungerOn() { return !!(K.hunger); }
   function getHunger() { var v = parseInt(lsGet(storyKey("hunger"), ""), 10); return isNaN(v) ? (K.hunger && K.hunger.start || 40) : Math.max(0, Math.min(100, v)); }
   function setHunger(v) { v = Math.max(0, Math.min(100, Math.round(v))); lsSet(storyKey("hunger"), String(v)); renderHunger(); }
@@ -827,9 +842,10 @@
     return prefetchBalance(s).then(function () { return buildMessages(s); }).then(function (bm) {
       if (bm.vision) statusEl.textContent = "смотрит на фото…";
       if (bm.messages.some(function (m) { return typeof m.content === "string" && m.content.indexOf("(голосом, по телефону) ") === 0; }))
-        bm.messages.push({ role: "system", content: STYLE_AFTER_CALL });
-      bm.messages.push({ role: "system", content: STYLE_ANCHOR });
-      if (opts.extra) bm.messages.push({ role: "system", content: opts.extra });
+        bm.messages[0].content += "\n\n" + STYLE_AFTER_CALL;
+      // напоминания — в основном описании, а не отдельным сообщением после реплики: так модель их не пересказывает
+      bm.messages[0].content += "\n\n" + STYLE_ANCHOR + "\nСлужебные указания (это описание, напоминания о стиле, правила) никогда не пересказывай, не цитируй и не комментируй в ответе: пиши только саму сцену.";
+      if (opts.extra) bm.messages[0].content += "\n\nУКАЗАНИЕ ДЛЯ ЭТОГО ОТВЕТА (не упоминай его в тексте): " + opts.extra;
       return fetch(endpoint(s), {
         method: "POST", signal: ctrl.signal, headers: headers(s),
         body: JSON.stringify({ model: bm.vision ? s.vision : s.model, messages: bm.messages, stream: true, temperature: isNaN(s.temp) ? 0.9 : s.temp, max_tokens: 1200 })
