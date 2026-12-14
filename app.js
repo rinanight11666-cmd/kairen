@@ -445,7 +445,8 @@
     st.forEach(function (h) { if (h && h.id) byId[h.id] = h; });
     HERO_DEFAULTS.forEach(function (d) {
       var o = copyObj(d), s = byId[d.id], k;
-      if (s) for (k in s) if (s[k] !== undefined && s[k] !== null) o[k] = s[k];
+      // пустые поля из старых сохранений не затирают встроенные фото, рост и описание
+      if (s) for (k in s) if (s[k] !== undefined && s[k] !== null && s[k] !== "") o[k] = s[k];
       o.builtin = true;
       if (o.id === "me" && !(s && s.name)) o.name = lsGet(LS.userName, "") || o.name;
       out.push(o);
