@@ -2074,21 +2074,35 @@
       "Придумай другую стартовую сцену той же завязки (начало первой главы сюжета): другое место, время суток, повод встречи, первое действие и первую реплику персонажа. " +
       "Пиши строго в манере персонажа из описания: рассказчик романа, о персонаже в третьем лице, о герое на «ты», 3–5 абзацев, 180–300 слов, с обстановкой, звуками, запахами и прямой речью через тире, закончи зацепкой. " +
       "Выведи только текст сообщения. Не упоминай, что история новая, не пиши заголовков и пояснений, не называй себя ИИ.";
-    showTyping(true, "придумывает начало…"); toast(K.short + " придумывает новое начало истории…", 6000);
+    // стандартное начало не показываем: пока придумывается новое, в истории пусто и ввод ждёт
+    state.history = []; renderAll();
+    var pending = true;
+    state.opening = storyId;
+    setBusy(true); showTyping(true, "придумывает начало…");
+    state.abort = { abort: function () { clearTimeout(timer); fallback(""); } };
+    function done() {
+      if (!pending) return; pending = false; state.opening = null; if (state.abort && !state.abort.signal) state.abort = null;
+      if (state.story === storyId) { showTyping(false); setBusy(false); }
+    }
+    function fallback(msg) {
+      done();
+      if (state.story === storyId && (!state.history.length || (state.history.length === 1 && state.history[0].content === K.firstMessage))) { greet(); }
+      if (msg && state.story === storyId) toast(msg, 9000);
+    }
+    var timer = setTimeout(function () { fallback("Новое начало придумывается слишком долго, история началась со стандартного. Можно создать её ещё раз или сменить модель."); }, 90000);
     complete(s, prompt, 1100, 0.95).then(function (text) {
-      text = String(text || "").trim();
+      clearTimeout(timer);
+      text = stripMarks(String(text || "").trim());
       if (text.length < 120) throw { empty: true };
-      if (state.story !== storyId) return;
-      var cur = jget(storyKey("history", storyId), []);
-      if (cur.length === 1 && cur[0].content === K.firstMessage) {
-        state.history = [{ role: "assistant", content: text, ts: Date.now() }];
-        saveHistory();
-        renderAll();
-        toast("Новое начало готово.");
-      }
+      if (!pending) return;
+      done();
+      if (state.story !== storyId) { jset(storyKey("history", storyId), [{ role: "assistant", content: text, ts: Date.now() }]); return; }
+      state.history = [{ role: "assistant", content: text, ts: Date.now() }];
+      saveHistory(); renderAll(); inputEl.focus();
     }).catch(function () {
-      if (state.story === storyId) toast("Не получилось придумать новое начало, осталось стандартное. Можно создать историю ещё раз.", 9000);
-    }).then(function () { if (!state.busy) showTyping(false); });
+      clearTimeout(timer);
+      if (pending) fallback("Не получилось придумать новое начало, история началась со стандартного. Можно создать её ещё раз.");
+    });
   }
 
   function newStory() {
