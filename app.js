@@ -2760,6 +2760,7 @@
   $("hub-close").addEventListener("click", function () { hubEl.hidden = true; });
   hubEl.addEventListener("keydown", function (e) { if (e.key === "Escape") hubEl.hidden = true; });
   $("btn-hub").addEventListener("click", function () { openHub("chars"); });
+  $("btn-back").addEventListener("click", function () { openHub("chars"); });
   $("chars-close").addEventListener("click", function () { charsEl.hidden = true; });
   charsEl.addEventListener("keydown", function (e) { if (e.key === "Escape") charsEl.hidden = true; });
   /* ---------- герои: переключатель и редактор ---------- */
