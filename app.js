@@ -417,6 +417,18 @@
   function getPlot() { return lsGet(storyKey("plot"), ""); }
   function getMemory() { return lsGet(LS.memory, ""); }
   function getPersona() { return lsGet(LS.persona, "") || K.systemPrompt; }
+  // у каждой истории (кроме первой) может быть свой сюжет: он подменяет сюжетную часть описания
+  function getArc(id) { return lsGet(storyKey("arc", id), ""); }
+  var ARC_RULES = "ПРАВИЛА ВЕДЕНИЯ: держись сюжета этой истории и веди по главам; рассыпай улики постепенно; на действия героя реагируй гибко, но возвращай к линии сюжета через события, второстепенных персонажей и найденные предметы; тайну не раскрывай, пока героя не подведут улики; давай правдоподобные ложные следы. Сюжет не обнуляй и не забывай найденное.";
+  function personaWithArc(id) {
+    var p = getPersona(), arc = getArc(id).trim();
+    if (!arc) return p;
+    var i = p.indexOf("СЮЖЕТ «"), j = p.indexOf("РОМАНТИКА", i);
+    if (i >= 0 && j > i) p = p.slice(0, i) + arc + "\n" + p.slice(j); else p += "\n\n" + arc;
+    var k = p.indexOf("ПРАВИЛА ВЕДЕНИЯ:");
+    if (k >= 0) { var m = p.indexOf("\n", k); p = p.slice(0, k) + ARC_RULES + (m >= 0 ? p.slice(m) : ""); }
+    return "В ЭТОЙ ИСТОРИИ СВОЙ СЮЖЕТ (он ниже, в разделе «СЮЖЕТ»). Люди, события и обстоятельства прежнего сюжета, если они упомянуты в описании персонажа, здесь не действуют, пока новый сюжет сам их не вводит. Характер, внешность, мир, манера и пристрастия персонажа остаются прежними.\n\n" + p;
+  }
   /* ---------- герои собеседницы: за кого она играет (общие для всех персонажей) ---------- */
   var HERO_DEFAULTS = (window.KAIREN_HEROES && window.KAIREN_HEROES.length) ? window.KAIREN_HEROES : [{ id: "me", label: "Я", name: "Регина", pronouns: "она/её", desc: "" }];
   function copyObj(o) { var c = {}, k; for (k in o) c[k] = o[k]; return c; }
@@ -740,7 +752,7 @@
     var now = new Date();
     var days = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
     var nm = realName();
-    var p = getPersona() + "\n\n" + heroPrompt() + "\nСейчас у собеседницы " + days[now.getDay()] + ", " + fmtTime(now) + ".";
+    var p = personaWithArc() + "\n\n" + heroPrompt() + "\nСейчас у собеседницы " + days[now.getDay()] + ", " + fmtTime(now) + ".";
     if (s.notes && s.notes.trim()) p += "\n\nЗаметки, которые " + nm + " написала о себе сама (учитывай их в разговоре):\n" + s.notes.trim();
     var mem = getMemory().trim(), plot = getPlot().trim();
     if (mem) p += "\n\nТвоя летопись о ней и о вас (это твоя память из прошлых разговоров, опирайся на неё, вспоминай детали к месту, но не пересказывай целиком):\n" + mem;
@@ -1870,7 +1882,7 @@
     state.letterBusy = true;
     var btn = $("btn-letter-new"); btn.disabled = true; btn.textContent = K.short + " пишет письмо…";
     var transcript = msgs.map(function (m) { return (m.role === "user" ? userName() + ": " : K.short + ": ") + m.content; }).join("\n\n");
-    var prompt = "Ниже характер персонажа, его память и последние сцены с собеседницей.\n\nХАРАКТЕР:\n" + getPersona() +
+    var prompt = "Ниже характер персонажа, его память и последние сцены с собеседницей.\n\nХАРАКТЕР:\n" + personaWithArc() +
       "\n\n" + heroPrompt() +
       (getMemory().trim() ? "\n\nЛЕТОПИСЬ:\n" + getMemory().trim() : "") +
       (getPlot().trim() ? "\n\nСЮЖЕТ ЭТОЙ ИСТОРИИ:\n" + getPlot().trim() : "") +
@@ -2060,25 +2072,42 @@
     });
     return out.join("\n\n");
   }
-  function generateFreshOpening(storyId) {
-    var s = getSettings();
-    if (!readyToTalk(s) || isOR(s)) { toast("Новая история началась со стандартного начала: чтобы придумать своё, нужен ключ ProxyAPI.", 7000); return; }
+  function pastArcs(exceptId) {
+    var out = [];
+    getStories().forEach(function (st) {
+      if (st.id === exceptId) return;
+      var arc = getArc(st.id).trim();
+      if (arc) out.push("— «" + st.name + "»: " + arc.split("\n").slice(0, 3).join(" ").slice(0, 400));
+    });
+    return out.join("\n");
+  }
+  function arcPrompt(storyId) {
     var r = relCarryOn() ? getRel(activeHero().id) : null;
-    var past = pastPlots();
-    var prompt =
-      "Ты пишешь первое сообщение НОВОЙ истории для ролевого чата. Ниже описание персонажа и его сюжета:\n\n" + getPersona() + "\n\n" +
+    var past = pastArcs(storyId), plots = pastPlots();
+    return "Ты придумываешь сюжет новой истории для ролевого чата с этим персонажем. Ниже его полное описание, в нём есть сюжет первой истории.\n\n" + getPersona() + "\n\n" +
       heroPrompt() + "\n\n" +
-      "СТАНДАРТНОЕ НАЧАЛО (им уже начинали, НЕ повторяй его сцену, место, время, реплики и фразы):\n" + K.firstMessage + "\n\n" +
-      (r ? "Отношения с героем после прошлых историй (учитывай их):\n" + r.text.trim() + "\n\n" : "") +
-      (past ? "ПРОШЛЫЕ ИСТОРИИ (не повторяй их события и завязки):\n" + past + "\n\n" : "") +
-      "Придумай другую стартовую сцену той же завязки (начало первой главы сюжета): другое место, время суток, повод встречи, первое действие и первую реплику персонажа. " +
-      "Пиши строго в манере персонажа из описания: рассказчик романа, о персонаже в третьем лице, о герое на «ты», 3–5 абзацев, 180–300 слов, с обстановкой, звуками, запахами и прямой речью через тире, закончи зацепкой. " +
-      "Выведи только текст сообщения. Не упоминай, что история новая, не пиши заголовков и пояснений, не называй себя ИИ.";
+      (r ? "Отношения персонажа с героем после прошлых историй (новый сюжет их учитывает и продолжает):\n" + r.text.trim() + "\n\n" : "") +
+      (past ? "СЮЖЕТЫ ДРУГИХ ИСТОРИЙ (не повторяй их):\n" + past + "\n\n" : "") +
+      (plots ? "Что происходило в прошлых историях:\n" + plots + "\n\n" : "") +
+      "Придумай СОВЕРШЕННО НОВЫЙ сюжет: другая завязка, другая тайна или угроза, другой виновник, другие второстепенные персонажи и места. Не повторяй сюжет из описания (его события, людей, улики, виновника) и сюжеты других историй. Жанр может быть другим внутри того же мира и тона (интрига, опасность, соблазн, тайна, месть, бегство, чужая игра), не обязательно расследование убийства. Персонаж, его характер, мир, эпоха и место те же. Оба героя взрослые, романтика и страсть остаются частью сюжета.\n\n" +
+      "Оформи строго так, по-русски, без вступлений и пояснений:\n" +
+      "СЮЖЕТ «Название» (держись его, веди по главам)\nЗавязка. (3–5 предложений: с чего начинается и почему герой рядом с персонажем)\n" +
+      "ИСТИНА (знаешь только ты, рассказчик; не раскрывай, пока герой сам не докажет её уликами). (кто и что на самом деле стоит за событиями и зачем)\n" +
+      "ГЛАВЫ (переходи к следующей, когда сыграны её ключевые события, обычно через 8–15 ответов):\nГлава 1. «…» … Глава 2. «…» … Глава 3. «…» (поворот) … Глава 4. «…» (финал и выбор героя)\n" +
+      "УЛИКИ (рассыпай по одной-две за раз, показывай предметом и деталью):\n1. … 2. … 3. … 4. … 5. … 6. … 7. …\n" +
+      "ВТОРОСТЕПЕННЫЕ (действуют сами, у каждого своя цель): 4–5 персонажей с именем, возрастом, ролью и тайной.\n" +
+      "ПОВОРОТ. (что переворачивает историю в середине)\n" +
+      "РАЗВЯЗКИ (зависят от выбора героя): А. … Б. …\n" +
+      "Объём 700–1100 слов. Имена и детали в духе мира персонажа.";
+  }
+  function generateFreshOpening(storyId, withArc) {
+    var s = getSettings();
+    if (!readyToTalk(s) || isOR(s)) { toast("Новая история началась со стандартного начала и прежнего сюжета: чтобы придумать новые, нужен ключ ProxyAPI.", 7000); return; }
     // стандартное начало не показываем: пока придумывается новое, в истории пусто и ввод ждёт
     state.history = []; renderAll();
     var pending = true;
     state.opening = storyId;
-    setBusy(true); showTyping(true, "придумывает начало…");
+    setBusy(true); showTyping(true, withArc ? "придумывает сюжет…" : "придумывает начало…");
     state.abort = { abort: function () { clearTimeout(timer); fallback(""); } };
     function done() {
       if (!pending) return; pending = false; state.opening = null; if (state.abort && !state.abort.signal) state.abort = null;
@@ -2087,10 +2116,32 @@
     function fallback(msg) {
       done();
       if (state.story === storyId && (!state.history.length || (state.history.length === 1 && state.history[0].content === K.firstMessage))) { greet(); }
-      if (msg && state.story === storyId) toast(msg, 9000);
+      if (msg && state.story === storyId) toast(msg, 10000);
     }
-    var timer = setTimeout(function () { fallback("Новое начало придумывается слишком долго, история началась со стандартного. Можно создать её ещё раз или сменить модель."); }, 90000);
-    complete(s, prompt, 1100, 0.95).then(function (text) {
+    var timer = setTimeout(function () { fallback("Модель думает слишком долго, история началась со стандартного начала" + (getArc(storyId) ? "." : " и прежнего сюжета.") + " Можно создать её ещё раз или сменить модель."); }, withArc ? 240000 : 90000);
+    var arcStep = withArc ? complete(s, arcPrompt(storyId), 3200, 1.0).then(function (arc) {
+      arc = stripMarks(String(arc || "").trim()).replace(/^```[a-z]*\s*|```$/g, "").trim();
+      if (arc.length < 600 || !/ГЛАВ/i.test(arc)) throw { badArc: true };
+      if (arc.indexOf("СЮЖЕТ") !== 0) arc = "СЮЖЕТ «" + (currentStory() ? currentStory().name : "Новая история") + "» (держись его, веди по главам)\n" + arc;
+      if (!pending) return;
+      lsSet(storyKey("arc", storyId), arc);
+      if (state.story === storyId) showTyping(true, "придумывает начало…");
+    }) : Promise.resolve();
+    arcStep.then(function () {
+      if (!pending) return null;
+      var r = relCarryOn() ? getRel(activeHero().id) : null;
+      var prompt =
+        "Ты пишешь первое сообщение истории для ролевого чата. Ниже описание персонажа и сюжета этой истории:\n\n" + personaWithArc(storyId) + "\n\n" +
+        heroPrompt() + "\n\n" +
+        "НАЧАЛО ПЕРВОЙ ИСТОРИИ (им уже начинали, НЕ повторяй его сцену, место, время, реплики и фразы):\n" + K.firstMessage + "\n\n" +
+        (r ? "Отношения с героем после прошлых историй (учитывай их):\n" + r.text.trim() + "\n\n" : "") +
+        (getArc(storyId) ? "Напиши стартовую сцену главы 1 этого сюжета: завязку, как она описана в разделе «СЮЖЕТ». " :
+          "Придумай другую стартовую сцену той же завязки (начало первой главы сюжета): другое место, время суток, повод встречи, первое действие и первую реплику персонажа. ") +
+        "Пиши строго в манере персонажа из описания: рассказчик романа, о персонаже в третьем лице, о герое на «ты», 3–5 абзацев, 180–300 слов, с обстановкой, звуками, запахами и прямой речью через тире, закончи зацепкой. " +
+        "Выведи только текст сообщения. Не раскрывай ИСТИНУ, не упоминай, что история новая, не пиши заголовков и пояснений, не называй себя ИИ.";
+      return complete(s, prompt, 1100, 0.95);
+    }).then(function (text) {
+      if (text === null) return;
       clearTimeout(timer);
       text = stripMarks(String(text || "").trim());
       if (text.length < 120) throw { empty: true };
@@ -2099,22 +2150,26 @@
       if (state.story !== storyId) { jset(storyKey("history", storyId), [{ role: "assistant", content: text, ts: Date.now() }]); return; }
       state.history = [{ role: "assistant", content: text, ts: Date.now() }];
       saveHistory(); renderAll(); inputEl.focus();
-    }).catch(function () {
+      if (withArc && getArc(storyId)) toast("Новый сюжет и начало готовы.");
+    }).catch(function (e) {
       clearTimeout(timer);
-      if (pending) fallback("Не получилось придумать новое начало, история началась со стандартного. Можно создать её ещё раз.");
+      if (!pending) return;
+      if (e && e.badArc) fallback("Не получилось придумать новый сюжет, история пошла по прежнему. Можно создать её ещё раз или сменить модель.");
+      else fallback("Не получилось придумать начало, история началась со стандартного" + (getArc(storyId) ? ", но сюжет у неё новый." : ".") + " Можно создать её ещё раз.");
     });
   }
 
   function newStory() {
     if (relBusy) return;
     var name = $("new-story").value.trim() || ("История " + (getStories().length + 1));
+    var newArcWanted = !$("new-arc") || $("new-arc").checked;
     var oldId = state.story, oldHist = state.history.slice(), oldPlot = getPlot();
     function create(note) {
       var id = newId("s"), a = getStories(); a.push({ id: id, name: name, created: Date.now() }); setStories(a);
       $("new-story").value = "";
       switchStory(id); storiesEl.hidden = true; inputEl.focus();
       if (note) toast(note, 9000);
-      if (getStories().length > 1) generateFreshOpening(id);
+      if (getStories().length > 1) generateFreshOpening(id, newArcWanted);
     }
     var heroIds = relCarryOn() ? heroesInHistory(oldHist) : [];
     var s = getSettings();
