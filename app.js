@@ -401,6 +401,50 @@
   function getStories() { return jget(LS.stories, []); }
   function setStories(a) { jset(LS.stories, a); }
   function currentStory() { var id = state.story; return getStories().filter(function (s) { return s.id === id; })[0] || null; }
+  // у каждой истории свой герой: у тебя и у Нокса отдельные истории, память, письма и прогресс
+  function storyHero(st) { return (st && st.hero) || "me"; }
+  function heroStories(hid) { hid = hid || activeHero().id; return getStories().filter(function (s) { return storyHero(s) === hid; }); }
+  function curStoryKeyFor(hid) { return LS.current + "." + hid; }
+  function rememberStory(id) {
+    var st = getStories().filter(function (s) { return s.id === id; })[0];
+    lsSet(LS.current, id); if (st) lsSet(curStoryKeyFor(storyHero(st)), id);
+  }
+  // история для героя: последняя открытая, иначе первая его, иначе новая
+  function storyForHero(hid) {
+    var mine = heroStories(hid), want = lsGet(curStoryKeyFor(hid), "");
+    if (want && mine.some(function (s) { return s.id === want; })) return want;
+    if (mine.length) return mine[mine.length - 1].id;
+    var id = newId("s"), a = getStories(), h = getHero(hid);
+    a.push({ id: id, name: "Первая история" + (h && hid !== "me" ? " (" + (h.label || h.name) + ")" : ""), created: Date.now(), hero: hid });
+    setStories(a);
+    return id;
+  }
+  // один раз: раздать старые истории и письма героям (у кого больше реплик в истории, тому и история)
+  function migrateHeroes(p) {
+    if (lsGet(p + "heroMig2", "") === "1") return;
+    var st = jget(p + "stories", []); if (!Array.isArray(st)) st = [];
+    var userMsgs = [];
+    st.forEach(function (s) {
+      var hs = jget(p + "history." + s.id, []); if (!Array.isArray(hs)) hs = [];
+      var cnt = {};
+      hs.forEach(function (m) { if (m.role === "user" && !(m.kind === "art")) { var h = m.hero || "me"; cnt[h] = (cnt[h] || 0) + 1; userMsgs.push({ ts: m.ts || 0, hero: h }); } });
+      if (!s.hero) { var best = "me", bn = -1; Object.keys(cnt).forEach(function (h) { if (cnt[h] > bn || (cnt[h] === bn && h === "me")) { best = h; bn = cnt[h]; } }); s.hero = best; }
+    });
+    jset(p + "stories", st);
+    var cur = lsGet(p + "currentStory", ""), cs = st.filter(function (s) { return s.id === cur; })[0];
+    if (cs) lsSet(p + "currentStory." + cs.hero, cur);
+    userMsgs.sort(function (x, y) { return x.ts - y.ts; });
+    var ls = jget(p + "letters", []);
+    if (Array.isArray(ls) && ls.length) {
+      ls.forEach(function (l) {
+        if (l.hero) return;
+        var h = "me"; for (var i = 0; i < userMsgs.length && userMsgs[i].ts <= (l.ts || 0); i++) h = userMsgs[i].hero;
+        l.hero = h;
+      });
+      jset(p + "letters", ls);
+    }
+    lsSet(p + "heroMig2", "1");
+  }
   function migrate() {
     var st = getStories();
     if (st.length) return;
@@ -415,7 +459,8 @@
   function getMemIdx() { var n = parseInt(lsGet(storyKey("memIdx"), "0"), 10); return isNaN(n) ? 0 : n; }
   function setMemIdx(n) { lsSet(storyKey("memIdx"), String(Math.max(0, n))); }
   function getPlot() { return lsGet(storyKey("plot"), ""); }
-  function getMemory() { return lsGet(LS.memory, ""); }
+  function memKey(hid) { hid = hid || storyHero(currentStory()); return hid === "me" ? LS.memory : LS.memory + "." + hid; }
+  function getMemory() { return lsGet(memKey(), ""); }
   var PACES = {
     slow: "ТЕМП ИСТОРИИ — МЕДЛЕННЫЙ (это важнее любых указаний о главах выше). Один ответ — один короткий шаг сцены: отреагируй на действие и слова героя и добавь не больше одного небольшого нового штриха. Новая улика, новый персонаж, поворот или раскрытие тайны — не чаще чем раз в 4–6 ответов, и только если сцена к этому пришла. Не перескакивай во времени и не меняй место без действия героя. Не заканчивай главу и не переходи к следующей, пока герой сам не прожил её ключевые события; глава длится 25–40 ответов. Дай сценам дышать: разговор, взгляды, атмосфера, близость, мелкие бытовые детали, второстепенные персонажи без событий. Если герою интересна сцена (разговор, флирт, близость), продолжай её столько, сколько он хочет, не обрывай её ради сюжета.",
     normal: "ТЕМП ИСТОРИИ — ОБЫЧНЫЙ. Один ответ — один шаг сцены. Новая улика, персонаж или поворот — примерно раз в 3 ответа. Глава длится 15–25 ответов. Не перескакивай во времени без действия героя и не обрывай сцену, которая ему интересна.",
@@ -1046,7 +1091,7 @@
       var a = text.split(/###\s*СЮЖЕТ\s*/i);
       var mem = a[0].replace(/###\s*О [^\n]*И НАС\s*/i, "").trim();
       var plot = (a[1] || "").trim();
-      if (mem) lsSet(LS.memory, mem);
+      if (mem) lsSet(memKey(), mem);
       if (plot) lsSet(storyKey("plot"), plot);
       setMemIdx(to);
     }).catch(function () {}).then(function () { state.summarizing = false; afterSpend(); });
@@ -1964,7 +2009,8 @@
   function getLetters() { var l = jget(LS.letters, []); return Array.isArray(l) ? l : []; }
   function setLetters(l) { jset(LS.letters, l); updateBadges(); }
   function updateBadges() {
-    var n = getLetters().filter(function (x) { return !x.read; }).length;
+    var hid = activeHero().id;
+    var n = getLetters().filter(function (x) { return !x.read && (x.hero || "me") === hid; }).length;
     $("letters-badge").hidden = !n; $("letters-badge").textContent = n || "";
     $("menu-badge").hidden = !n;
     $("btn-settings").classList.toggle("warn", !syncOn());
@@ -1972,7 +2018,8 @@
   function fmtDate(ts) { var d = new Date(ts); return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear() + ", " + fmtTime(ts); }
   function renderLetters() {
     var list = $("letters-list"); list.innerHTML = "";
-    var ls = getLetters().slice().sort(function (a, b) { return b.ts - a.ts; });
+    var hid = activeHero().id;
+    var ls = getLetters().filter(function (x) { return (x.hero || "me") === hid; }).sort(function (a, b) { return b.ts - a.ts; });
     if (!ls.length) { var p = document.createElement("p"); p.className = "hint"; p.textContent = "Писем пока нет. Нажми «Попросить письмо» — или подожди, " + K.short + " напишет сам."; list.appendChild(p); }
     ls.forEach(function (l) {
       var b = document.createElement("button"); b.type = "button"; b.className = "char-card letter-card" + (l.read ? "" : " unread");
@@ -2028,7 +2075,7 @@
     var s = getSettings();
     if (!s.lettersAuto || !readyToTalk(s) || state.busy) return;
     if (syncOn() && !sync.lastPull) return;
-    var ls = getLetters(), last = ls.reduce(function (m, x) { return Math.max(m, x.ts || 0); }, 0);
+    var hidL = activeHero().id, ls = getLetters().filter(function (x) { return (x.hero || "me") === hidL; }), last = ls.reduce(function (m, x) { return Math.max(m, x.ts || 0); }, 0);
     if (last && Date.now() - last < 3 * 86400000) return;
     var fresh = state.history.filter(function (m) { return !isArt(m) && (m.ts || 0) > last; }).length;
     if (fresh < 12) return;
@@ -2071,14 +2118,17 @@
   function switchStory(id) {
     if (state.abort) state.abort.abort();
     stopSpeak(); hideError(); showTyping(false); setBusy(false);
-    state.story = id; lsSet(LS.current, id);
+    state.story = id; rememberStory(id);
     loadHistory();
     if (getMemIdx() > state.history.length) setMemIdx(state.history.length);
     if (!state.history.length) greet(); else renderAll();
   }
   function renderStories() {
     var list = $("story-list"); list.innerHTML = "";
-    getStories().forEach(function (st) {
+    var hh = activeHero();
+    var cap = document.createElement("p"); cap.className = "hint"; cap.style.margin = "0 0 6px"; cap.textContent = "Истории героя «" + hh.name + "». У каждого героя свои истории, память, письма и прогресс.";
+    list.appendChild(cap);
+    heroStories().forEach(function (st) {
       var row = document.createElement("div"); row.className = "item" + (st.id === state.story ? " current" : "");
       var name = document.createElement("input"); name.type = "text"; name.value = st.name; name.title = "Название (можно переименовать)";
       name.addEventListener("change", function () {
@@ -2095,23 +2145,34 @@
       restart.onclick = function () {
         confirmBox("Начать «" + st.name + "» заново?", "Переписка и сюжет этой истории будут стёрты. Летопись о тебе, книга мира и другие истории останутся.", "Да, начать заново", function (alsoMem) {
           lsDel(storyKey("history", st.id)); lsDel(storyKey("plot", st.id)); lsDel(storyKey("memIdx", st.id));
-          if (alsoMem) lsSet(LS.memory, "");
+          if (alsoMem) lsSet(memKey(storyHero(st)), "");
           if (st.id === state.story) switchStory(st.id);
           renderStories();
         }, "Стереть и летопись о тебе (иначе он будет тебя помнить)");
       };
       var del = document.createElement("button"); del.type = "button"; del.className = "ghost small danger"; del.textContent = "Удалить";
       del.onclick = function () {
-        var all = getStories();
-        if (all.length < 2) { showError("Это единственная история. Её можно начать заново, но не удалить.", false); return; }
+        var all = heroStories();
+        if (all.length < 2) { showError("Это единственная история этого героя. Её можно начать заново, но не удалить.", false); return; }
         confirmBox("Удалить «" + st.name + "»?", "История и её переписка будут стёрты с этого компьютера.", "Удалить", function () {
           lsDel(storyKey("history", st.id)); lsDel(storyKey("plot", st.id)); lsDel(storyKey("memIdx", st.id));
-          var rest = getStories().filter(function (x) { return x.id !== st.id; }); setStories(rest);
-          if (st.id === state.story) switchStory(rest[0].id);
+          setStories(getStories().filter(function (x) { return x.id !== st.id; }));
+          var rest = heroStories();
+          if (st.id === state.story) switchStory(rest[rest.length - 1].id);
           renderStories();
         });
       };
-      row.appendChild(name); row.appendChild(meta); row.appendChild(open); row.appendChild(restart); row.appendChild(del);
+      var mv = document.createElement("select"); mv.className = "story-hero"; mv.title = "Чья это история";
+      heroList().forEach(function (h) { var o = document.createElement("option"); o.value = h.id; o.textContent = h.id === storyHero(st) ? (h.label || h.name) : "→ " + (h.label || h.name); mv.appendChild(o); });
+      mv.value = storyHero(st);
+      mv.onchange = function () {
+        var to = mv.value, toH = getHero(to);
+        var a = getStories(); a.forEach(function (x) { if (x.id === st.id) x.hero = to; }); setStories(a);
+        if (st.id === state.story) { var rest = heroStories(); switchStory(rest.length ? rest[rest.length - 1].id : storyForHero(hh.id)); }
+        toast("«" + st.name + "» теперь история героя «" + (toH ? toH.name : to) + "».");
+        renderStories(); renderAll();
+      };
+      row.appendChild(name); row.appendChild(meta); row.appendChild(open); row.appendChild(restart); row.appendChild(del); row.appendChild(mv);
       list.appendChild(row);
     });
   }
@@ -2288,15 +2349,15 @@
 
   function newStory() {
     if (relBusy) return;
-    var name = $("new-story").value.trim() || ("История " + (getStories().length + 1));
+    var name = $("new-story").value.trim() || ("История " + (heroStories().length + 1));
     var newArcWanted = !$("new-arc") || $("new-arc").checked;
     var oldId = state.story, oldHist = state.history.slice(), oldPlot = getPlot();
     function create(note) {
-      var id = newId("s"), a = getStories(); a.push({ id: id, name: name, created: Date.now() }); setStories(a);
+      var id = newId("s"), a = getStories(); a.push({ id: id, name: name, created: Date.now(), hero: activeHero().id }); setStories(a);
       $("new-story").value = "";
       switchStory(id); storiesEl.hidden = true; inputEl.focus();
       if (note) toast(note, 9000);
-      if (getStories().length > 1) generateFreshOpening(id, newArcWanted);
+      if (heroStories().length > 1) generateFreshOpening(id, newArcWanted);
     }
     var heroIds = relCarryOn() ? heroesInHistory(oldHist) : [];
     var s = getSettings();
@@ -2523,7 +2584,7 @@
     lsSet(LS.notes, fNotes.value);
     if (fPersona.value.trim() && fPersona.value !== getPersona()) lsSet(LS.persona, fPersona.value);
     lsSet(LS.temp, String(num(fTemp.value, 0.9, 0, 1.5))); lsSet(LS.hist, String(Math.round(num(fHist.value, 40, 4, 200))));
-    lsSet(LS.memory, fMem.value); lsSet(storyKey("plot"), fPlot.value);
+    lsSet(memKey(), fMem.value); lsSet(storyKey("plot"), fPlot.value);
     lsSet(LS.voice, fVoice.value); lsSet(LS.autoVoice, fAuto.checked ? "1" : "0"); lsSet(LS.rate, String(num(fRate.value, 1, 0.5, 2))); lsSet(LS.pitch, String(num(fPitch.value, 0.7, 0.1, 1.5)));
     lsSet(LS.micSend, fMicSend.checked ? "1" : "0"); lsSet(LS.volume, fVol.value);
     lsSet(LS.dayLimit, String(num(fLimit.value, 0, 0, 100000))); lsSet(LS.autoBackup, fAutoB.checked ? "1" : "0");
@@ -2628,10 +2689,10 @@
     // страница перезагружается: у каждого персонажа свои ключи, ничего не смешивается
     setTimeout(function () { location.reload(); }, state.busy ? 250 : 0);
   }
-  function charMsgCount(id) {
+  function charMsgCount(id, heroId) {
     var p = charPrefix(id), n = 0;
     var st = jget(p + "stories", []);
-    if (Array.isArray(st)) st.forEach(function (s) { var h = jget(p + "history." + s.id, []); if (Array.isArray(h)) n += h.length; });
+    if (Array.isArray(st)) st.forEach(function (s) { if (heroId && storyHero(s) !== heroId) return; var h = jget(p + "history." + s.id, []); if (Array.isArray(h)) n += h.length; });
     return n;
   }
   function renderChars() {
@@ -2670,12 +2731,11 @@
     CHARS.forEach(function (c) {
       var p = charPrefix(c.id), st = jget(p + "stories", []); if (!Array.isArray(st)) return;
       st.forEach(function (sx) {
-        var hs = jget(p + "history." + sx.id, []), lastHero = "me"; if (!Array.isArray(hs)) return;
+        if (storyHero(sx) !== heroId) return;
+        var hs = jget(p + "history." + sx.id, []), lastHero = storyHero(sx); if (!Array.isArray(hs)) return;
         hs.forEach(function (m) {
           if (m.role === "user") lastHero = m.hero || "me";
           if (!m.media) return;
-          var who = m.role === "user" ? (m.hero || "me") : lastHero;
-          if (who !== heroId) return;
           (m.role === "user" ? mine : art).push({ c: c, id: m.media, ts: m.ts, story: sx.name });
         });
       });
@@ -2714,7 +2774,7 @@
       var im = el("img"); im.src = c.portrait || "portrait_256.png"; im.alt = "";
       var tx = el("div", "hub-char-txt");
       tx.appendChild(el("div", "char-name", c.name || c.id));
-      var cnt = charMsgCount(c.id);
+      var cnt = charMsgCount(c.id, h.id);
       tx.appendChild(el("div", "hub-stage", bondStage(b) + (b.fresh ? " · как в начале истории" : "")));
       tx.appendChild(el("div", "char-meta", cur ? "сейчас открыт" : (cnt ? cnt + " сообщ." : "новый чат")));
       top.appendChild(im); top.appendChild(tx);
@@ -2821,8 +2881,12 @@
   }
   function setActiveHero(id) {
     if (!getHero(id)) return;
+    var was = lsGet(LS.heroActive, "me");
     lsSet(LS.heroActive, id);
     renderHeroBtn(); renderHeroSelect(); renderHeroList();
+    var st = currentStory();
+    if (was !== id || storyHero(st) !== id) switchStory(storyForHero(id));
+    updateBadges();
   }
   function heroMeta(h) { return [h.pronouns, h.age ? h.age + " лет" : "", h.height ? h.height + " см" : ""].filter(Boolean).join(" · "); }
   function renderHeroList() {
@@ -2875,7 +2939,7 @@
     if (!heroEdit.builtin) rec.label = name.split(" ")[0];
     var finish = function () {
       storeHero(rec);
-      if (isNew) lsSet(LS.heroActive, id);
+      if (isNew) setActiveHero(id);
       closeHeroEdit(); renderHeroBtn(); renderHeroSelect(); renderHeroList(); renderAll();
     };
     if (heroEdit.newData) {
@@ -2901,7 +2965,7 @@
     var id = heroEdit.id, h = getHero(id);
     confirmBox("Удалить героя «" + (h ? h.name : "") + "»?", "Старые сообщения останутся, но без подписи героя.", "Удалить", function () {
       jset(LS.heroes, heroStore().filter(function (x) { return x && x.id !== id; }));
-      if (activeHero().id === id || lsGet(LS.heroActive, "me") === id) lsSet(LS.heroActive, "me");
+      if (activeHero().id === id || lsGet(LS.heroActive, "me") === id) setActiveHero("me");
       closeHeroEdit(); renderHeroBtn(); renderHeroSelect(); renderHeroList(); renderAll();
     });
   });
@@ -2928,8 +2992,12 @@
     if (!lsGet(LS.persona, "")) lsSet(LS.persona, K.systemPrompt);
     if (!lsGet(LS.userName, "") && K.userName) lsSet(LS.userName, K.userName);
   }
-  state.story = lsGet(LS.current, "") || getStories()[0].id;
-  if (!currentStory()) { state.story = getStories()[0].id; lsSet(LS.current, state.story); }
+  CHARS.forEach(function (c) { try { migrateHeroes(charPrefix(c.id)); } catch (e) {} });
+  (function () {
+    var hid = activeHero().id, cur = lsGet(LS.current, ""), cs = getStories().filter(function (s) { return s.id === cur; })[0];
+    state.story = cs && storyHero(cs) === hid ? cur : storyForHero(hid);
+    rememberStory(state.story);
+  })();
   loadHistory();
   if (getMemIdx() > state.history.length) setMemIdx(state.history.length);
   if (!state.history.length) greet(); else renderAll();
