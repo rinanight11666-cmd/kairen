@@ -887,6 +887,16 @@
   // короткие ответы из звонков и короткие реплики собеседницы не должны сбивать манеру персонажа
   var STYLE_AFTER_CALL = "Реплики с пометкой «(голосом, по телефону)» были сказаны во время голосового звонка, поэтому они короткие. Звонок закончился, это снова переписка: возвращайся к своей полной манере повествования и не подражай коротким телефонным репликам.";
   var STYLE_ANCHOR = "Напоминание о стиле (не отвечай на него): пиши в своей обычной манере из описания персонажа — романная сцена в 3–6 абзацев: действия, обстановка, звуки и запахи, ощущения, мысли и прямая речь. Даже на короткую реплику или одно слово собеседницы отвечай полной сценой, разворачивая её действие. Не отвечай одной-двумя фразами и не пиши голый диалог без описаний. Короче только если она прямо просит покороче. Не подражай длине прежних коротких ответов в переписке. Сохраняй ум, характер и память персонажа, продолжай сюжет. Мысли и чувства героя из текста в звёздочках персонажу неизвестны: он реагирует только на сказанное вслух и видимое.";
+  // сбой модели: вместо ответа персонажа — кусок чужого текста (журнал изменений, код, английская документация)
+  function isGarbage(text) {
+    var t = stripMarks(text || ""); if (t.length < 120) return false;
+    var cyr = (t.match(/[А-Яа-яЁё]/g) || []).length, lat = (t.match(/[A-Za-z]/g) || []).length;
+    if (cyr + lat > 150 && cyr / (cyr + lat) < 0.45) return true;
+    if (/```/.test(t)) return true;
+    if ((t.match(/https?:\/\//g) || []).length >= 3) return true;
+    if ((t.match(/^#{1,4}\s/mg) || []).length >= 2) return true;
+    return false;
+  }
   function requestReply(opts) {
     opts = opts || {};
     var s = getSettings();
@@ -898,6 +908,12 @@
 
     function finish(ok) {
       showTyping(false); setBusy(false); state.abort = null;
+      if (ok && !saved && acc.trim() && isGarbage(acc)) {
+        saved = true; renderAll();
+        if (!opts._retry) { var o2 = {}, k2; for (k2 in opts) o2[k2] = opts[k2]; o2._retry = true; toast("Модель выдала посторонний текст вместо ответа — пробую ещё раз…", 5000); setTimeout(function () { requestReply(o2); }, 300); }
+        else showError("Модель дважды выдала посторонний текст вместо ответа (кусок чужого документа). Нажми «Повторить» или смени модель в настройках.", true);
+        return;
+      }
       if (acc.trim() && !saved) { saved = true; takeHunger(acc); takeBond(acc); acc = stripMarks(acc); var am = { role: "assistant", content: acc, ts: Date.now() }; if (opts.pro) am.pro = true; state.history.push(am); saveHistory(); }
       renderAll(); if (!opts.pro) inputEl.focus();
       afterSpend();
@@ -2253,7 +2269,7 @@
       if (text === null) return;
       clearTimeout(timer);
       text = stripMarks(String(text || "").trim());
-      if (text.length < 120) throw { empty: true };
+      if (text.length < 120 || isGarbage(text)) throw { empty: true };
       if (!pending) return;
       done();
       if (state.story !== storyId) { jset(storyKey("history", storyId), [{ role: "assistant", content: text, ts: Date.now() }]); return; }
