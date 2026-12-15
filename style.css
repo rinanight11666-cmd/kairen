@@ -459,3 +459,33 @@ body[data-char="marchetti"] .him .bubble{background:linear-gradient(180deg,#1d16
 body[data-char="marchetti"] .me .bubble{background:linear-gradient(180deg,#26303e,var(--me))}
 body[data-char="marchetti"] .composer{background:rgba(14,11,9,.94)}
 body[data-char="marchetti"] .panel{background:linear-gradient(180deg,#1a1410,#0b0908)}
+/* Сайлас Ворн: чернильный фон, зелёная патина, угольный янтарь */
+body[data-char="vorn"]{
+  --bg0:#04080a; --bg1:#0a1214; --bg2:#122023;
+  --silver:#e3e9e6; --silver-dim:#9bb0ac; --silver-line:#243a3d;
+  --rune:#e0893c; --rune-soft:rgba(224,137,60,.35); --violet:#1d6a66;
+  --me:#12292b; --him:#0c1618;
+  background:
+    radial-gradient(900px 520px at 50% -10%, rgba(40,120,115,.14), transparent 60%),
+    radial-gradient(620px 420px at 100% 100%, rgba(224,137,60,.12), transparent 60%),
+    linear-gradient(180deg,var(--bg1),var(--bg0));
+}
+body[data-char="vorn"] .runes,body[data-char="vorn"] #btn-sound{display:none}
+body[data-char="vorn"] .top{background:linear-gradient(180deg,rgba(12,22,24,.97),rgba(5,9,10,.9))}
+body[data-char="vorn"] .avatar{background:linear-gradient(135deg,#b9c9c6,#1d6a66 50%,#e0893c);animation:glow-v 5s ease-in-out infinite}
+@keyframes glow-v{0%,100%{box-shadow:0 0 0 1px #000,0 0 12px rgba(224,137,60,.35),0 0 26px rgba(40,120,115,.14)}50%{box-shadow:0 0 0 1px #000,0 0 22px rgba(224,137,60,.6),0 0 44px rgba(40,120,115,.22)}}
+body[data-char="vorn"] .name{font-family:Georgia,"Times New Roman",serif;font-weight:700;letter-spacing:.08em;font-size:18px;text-shadow:0 0 10px rgba(224,137,60,.3)}
+body[data-char="vorn"] .who:hover{background:rgba(224,137,60,.08)}
+body[data-char="vorn"] .him .bubble{background:linear-gradient(180deg,var(--him),#071012);box-shadow:0 0 16px rgba(40,120,115,.08);border-radius:4px 16px 16px 16px;border-color:#25403f}
+body[data-char="vorn"] .me .bubble{background:linear-gradient(180deg,#183a38,var(--me));border-color:#2f5e57;border-radius:16px 4px 16px 16px}
+body[data-char="vorn"] .bubble em{color:#e6b777}
+body[data-char="vorn"] .composer{background:rgba(7,13,14,.95)}
+body[data-char="vorn"] .panel{background:linear-gradient(180deg,#112022,#070d0e)}
+body[data-char="vorn"] .composer textarea,body[data-char="vorn"] .panel input,body[data-char="vorn"] .panel select,body[data-char="vorn"] .panel textarea{background:#091214}
+body[data-char="vorn"] .send{border-color:#b5702f;background:radial-gradient(circle at 30% 30%,#f0a257,#7a3f10)}
+body[data-char="vorn"] .primary{background:linear-gradient(180deg,#1f6f69,#0e3a37);border-color:#e0893c}
+body[data-char="vorn"] .icon-btn,body[data-char="vorn"] .hero-btn{background:rgba(12,22,24,.85)}
+body[data-char="vorn"] .avatar .swap{background:#091214}
+body[data-char="vorn"] .hero-face{background:linear-gradient(135deg,#2f5e57,#101c1e)}
+@keyframes pulse-v{50%{box-shadow:0 0 22px rgba(224,137,60,.85)}}
+body[data-char="vorn"] #btn-mic.on,body[data-char="vorn"] #btn-call.on{animation:pulse-v 1.2s infinite}
