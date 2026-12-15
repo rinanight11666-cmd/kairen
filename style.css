@@ -438,3 +438,24 @@ body[data-char="cross"] .panel{background:linear-gradient(180deg,#16161c,#0a0a0e
 .back-btn:hover{border-color:var(--rune);box-shadow:0 0 10px var(--rune-soft)}
 .top .who{min-width:0}
 .story-hero{flex:none;max-width:110px;font-size:12.5px;padding:4px 6px}
+
+/* тема Данте Маркетти: чикагский нуар — виски, сталь, снег */
+body[data-char="marchetti"]{
+  --bg0:#0b0908; --bg1:#14100d; --bg2:#1d1712;
+  --silver:#efe6da; --silver-dim:#b3a594; --silver-line:#3a2f26;
+  --rune:#d79a4a; --rune-soft:rgba(215,154,74,.35); --violet:#4f6f8f;
+  --me:#1c2430; --him:#16110d;
+  background:
+    radial-gradient(800px 420px at 15% -10%, rgba(215,154,74,.14), transparent 60%),
+    radial-gradient(600px 360px at 100% 100%, rgba(79,111,143,.16), transparent 60%),
+    linear-gradient(180deg,var(--bg1),var(--bg0));
+}
+body[data-char="marchetti"] .runes{display:none}
+body[data-char="marchetti"] .top{background:linear-gradient(180deg,rgba(24,18,14,.96),rgba(11,9,8,.88))}
+body[data-char="marchetti"] .avatar{background:linear-gradient(135deg,#f0c27a,#7a4e1e 45%,#c88a3c);animation:glow-m 4s ease-in-out infinite}
+@keyframes glow-m{0%,100%{box-shadow:0 0 0 1px #000,0 0 12px var(--rune-soft)}50%{box-shadow:0 0 0 1px #000,0 0 22px rgba(215,154,74,.55)}}
+body[data-char="marchetti"] .name{letter-spacing:.06em}
+body[data-char="marchetti"] .him .bubble{background:linear-gradient(180deg,#1d1610,var(--him));border-color:#3a2c20}
+body[data-char="marchetti"] .me .bubble{background:linear-gradient(180deg,#26303e,var(--me))}
+body[data-char="marchetti"] .composer{background:rgba(14,11,9,.94)}
+body[data-char="marchetti"] .panel{background:linear-gradient(180deg,#1a1410,#0b0908)}
