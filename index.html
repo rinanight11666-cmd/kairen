@@ -112,10 +112,18 @@
       </div>
       <div>
         <label for="f-imgmodel">Модель для рисунков</label>
-        <input id="f-imgmodel" type="text" autocomplete="off" spellcheck="false">
+        <input id="f-imgmodel" type="text" autocomplete="off" spellcheck="false" list="imgmodels" placeholder="нажми, чтобы выбрать из списка">
+        <datalist id="imgmodels">
+          <option value="openai/gpt-image-2.6-flare">GPT Image 2.6 — по умолчанию</option>
+          <option value="openai/gpt-image-2.5-flare">GPT Image 2.5</option>
+          <option value="xai/grok-imagine-image">Grok Imagine — xAI</option>
+          <option value="xai/grok-imagine-image-2.0">Grok Imagine 2.0 — xAI</option>
+          <option value="google/gemini-nano-banana-2.1">Nano Banana 2.1 — Google</option>
+          <option value="black-forest-labs/flux-3-image">FLUX 3 — Black Forest Labs</option>
+        </datalist>
       </div>
     </div>
-    <p class="hint">Когда ты показываешь фото, ответ пишет модель, которая видит картинки. По умолчанию это DeepSeek V4.1 Flash, она дешёвая. Рисунки сцен делает модель изображений.</p>
+    <p class="hint">Когда ты показываешь фото, ответ пишет модель, которая видит картинки. По умолчанию это DeepSeek V4.1 Flash, она дешёвая. Рисунки сцен делает модель изображений: выбери её из списка (есть Grok Imagine от xAI) или впиши название из каталога ProxyAPI.</p>
 
     <h3>Расходы</h3>
     <p class="spend" id="spend-line">—</p>

@@ -545,6 +545,25 @@
     }
     return URLS[s.provider] || URLS.proxyapi;
   }
+  // Grok Imagine (xAI): ProxyAPI может называть модель чуть иначе — берём точное имя из его каталога, если он его отдаёт
+  function isGrokImage(m) { return /grok.*imag/i.test(m || ""); }
+  var imgCatalog = null;
+  function loadImageCatalog(s) {
+    if (imgCatalog || !s || !s.key) return Promise.resolve(imgCatalog || []);
+    return withTimeout(fetch(endpoint(s).replace(/\/chat\/completions$/, "/models"), { headers: headers(s) }), 15000).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      var ids = ((j && (j.data || j.models)) || []).map(function (x) { return typeof x === "string" ? x : (x && (x.id || x.name)) || ""; });
+      imgCatalog = ids.filter(function (id) { return /imag|flux|banana|dall/i.test(id); });
+      var dl = $("imgmodels");
+      if (dl) imgCatalog.forEach(function (id) { if (!dl.querySelector('option[value="' + id + '"]')) { var o = document.createElement("option"); o.value = id; o.textContent = id + " — из каталога ProxyAPI"; dl.appendChild(o); } });
+      return imgCatalog;
+    }).catch(function () { imgCatalog = []; return imgCatalog; });
+  }
+  function resolveImageModel(m) {
+    if (!isGrokImage(m) || !imgCatalog || !imgCatalog.length || imgCatalog.indexOf(m) >= 0) return m;
+    var want = /2\.0|2-0/.test(m) ? /grok.*imag.*2[.-]0/i : /grok.*imag/i;
+    var hit = imgCatalog.filter(function (id) { return want.test(id); }).sort(function (x, y) { return x.length - y.length; })[0];
+    return hit || m;
+  }
   function imagesEndpoint(s) { return endpoint(s).replace(/\/chat\/completions$/, "/images/generations"); }
   function headers(s) {
     var h = { "Content-Type": "application/json" };
@@ -1781,26 +1800,31 @@
     complete(s, prompt, 400, 0.7).then(function (p) {
       caption = p || fallback;
       stage = "image";
-      var models = [imgModel].concat(IMAGE_FALLBACKS).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).slice(0, 3);
-      var tryModel = function (k, lastErr) {
-        if (k >= models.length) throw lastErr || { empty: true, model: imgModel };
-        if (k > 0) statusEl.textContent = "рисует сцену… (" + models[k].split("/").pop() + ")";
-        return withTimeout(fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify({ model: models[k], prompt: caption, size: "1024x1024", n: 1 }) }), 150000).then(function (res) {
-          if (!res.ok) return res.text().then(function (t) {
-            var body = null; try { body = JSON.parse(t); } catch (e) { body = t; }
-            var err = { http: res.status, body: body, model: models[k] };
-            // ключ, баланс и модерацию повторять другой моделью нельзя: серия отказов модерации ставит ключ на паузу
-            if (res.status === 401 || res.status === 402 || /moderation|safety|policy|content/i.test(apiErrorText(body))) throw err;
-            return tryModel(k + 1, err);
-          });
-          return res.json().then(function (j) {
-            var d = j && j.data && j.data[0];
-            if (!d || (!d.b64_json && !d.url)) return tryModel(k + 1, { empty: true, model: models[k] });
-            return j;
-          });
-        }, function (e) { return tryModel(k + 1, e && e.timeout ? { timeout: e.timeout } : e); });
-      };
-      return tryModel(0);
+      return (isGrokImage(imgModel) ? loadImageCatalog(s) : Promise.resolve()).then(function () {
+      var models = [resolveImageModel(imgModel)].concat(IMAGE_FALLBACKS).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).slice(0, 3);
+        var tryModel = function (k, lastErr) {
+          if (k >= models.length) throw lastErr || { empty: true, model: imgModel };
+          if (k > 0) statusEl.textContent = "рисует сцену… (" + models[k].split("/").pop() + ")";
+          // у Grok нет параметра size, а ссылку на картинку xAI браузер может не отдать — просим сразу base64
+          var reqBody = isGrokImage(models[k]) ? { model: models[k], prompt: caption, n: 1, response_format: "b64_json", aspect_ratio: "1:1" } : { model: models[k], prompt: caption, size: "1024x1024", n: 1 };
+          return withTimeout(fetch(imagesEndpoint(s), { method: "POST", headers: headers(s), body: JSON.stringify(reqBody) }), 150000).then(function (res) {
+            if (!res.ok) return res.text().then(function (t) {
+              var body = null; try { body = JSON.parse(t); } catch (e) { body = t; }
+              var err = { http: res.status, body: body, model: models[k] };
+              // ключ, баланс и модерацию повторять другой моделью нельзя: серия отказов модерации ставит ключ на паузу
+              if (res.status === 401 || res.status === 402 || /moderation|safety|policy|content/i.test(apiErrorText(body))) throw err;
+              return tryModel(k + 1, err);
+            });
+            return res.json().then(function (j) {
+              var d = j && j.data && j.data[0];
+              if (!d || (!d.b64_json && !d.url)) return tryModel(k + 1, { empty: true, model: models[k] });
+              if (k > 0 && lastErr) toast("«" + models[0].split("/").pop() + "» не нарисовала" + (lastErr.http ? " (код " + lastErr.http + (apiErrorText(lastErr.body) ? ": " + String(apiErrorText(lastErr.body)).slice(0, 80) : "") + ")" : "") + " — рисунок сделала «" + models[k].split("/").pop() + "».", 9000);
+              return j;
+            });
+          }, function (e) { return tryModel(k + 1, e && e.timeout ? { timeout: e.timeout } : e); });
+        };
+        return tryModel(0);
+      });
     }).catch(function (e) {
       if (stage === "prompt" && e && e.http) e.stagePrompt = true;
       throw e;
@@ -2563,7 +2587,7 @@
     datesDraft = JSON.parse(JSON.stringify(getDates())); renderDates();
     $("f-synccode").value = "";
     fProv.value = s.provider; if (!fProv.value) fProv.value = "proxyapi"; fUrl.value = s.url;
-    fKey.value = s.key; fModel.value = s.model; fVision.value = s.vision; fImg.value = s.imgModel;
+    fKey.value = s.key; fModel.value = s.model; fVision.value = s.vision; fImg.value = s.imgModel; loadImageCatalog(s);
     fNotes.value = s.notes; fTemp.value = isNaN(s.temp) ? 0.9 : s.temp; fHist.value = s.hist;
     fMem.value = getMemory(); fPlot.value = getPlot(); fAuto.checked = s.autoVoice; fRate.value = s.rate; fPitch.value = s.pitch; fMicSend.checked = s.micSend;
     fVol.value = s.volume; fLimit.value = s.dayLimit || 0; fAutoB.checked = s.autoBackup;
