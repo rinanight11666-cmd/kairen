@@ -489,3 +489,24 @@ body[data-char="vorn"] .avatar .swap{background:#091214}
 body[data-char="vorn"] .hero-face{background:linear-gradient(135deg,#2f5e57,#101c1e)}
 @keyframes pulse-v{50%{box-shadow:0 0 22px rgba(224,137,60,.85)}}
 body[data-char="vorn"] #btn-mic.on,body[data-char="vorn"] #btn-call.on{animation:pulse-v 1.2s infinite}
+
+/* тема Арсения Вольского: тюремная сталь, холодный свет, красная секундная стрелка */
+body[data-char="volsky"]{
+  --bg0:#080a0c; --bg1:#0f1316; --bg2:#161b1f;
+  --silver:#e4e9ec; --silver-dim:#9aa6ad; --silver-line:#28323a;
+  --rune:#c8343a; --rune-soft:rgba(200,52,58,.32); --violet:#5f7f8c;
+  --me:#1b2530; --him:#11161a;
+  background:
+    radial-gradient(760px 420px at 85% -10%, rgba(95,127,140,.18), transparent 60%),
+    radial-gradient(520px 320px at 0% 100%, rgba(200,52,58,.08), transparent 60%),
+    linear-gradient(180deg,var(--bg1),var(--bg0));
+}
+body[data-char="volsky"] .runes{display:none}
+body[data-char="volsky"] .top{background:linear-gradient(180deg,rgba(17,22,26,.96),rgba(8,10,12,.9))}
+body[data-char="volsky"] .avatar{background:linear-gradient(135deg,#dfe6ea,#4b5a63 45%,#c8343a);animation:glow-v 2s steps(2,end) infinite}
+@keyframes glow-v{0%,100%{box-shadow:0 0 0 1px #000,0 0 10px rgba(95,127,140,.45)}50%{box-shadow:0 0 0 1px #000,0 0 14px var(--rune-soft)}}
+body[data-char="volsky"] .name{letter-spacing:.08em}
+body[data-char="volsky"] .him .bubble{background:linear-gradient(180deg,#151b20,var(--him));border-color:#26313a}
+body[data-char="volsky"] .me .bubble{background:linear-gradient(180deg,#22303c,var(--me))}
+body[data-char="volsky"] .composer{background:rgba(10,13,15,.95)}
+body[data-char="volsky"] .panel{background:linear-gradient(180deg,#141a1e,#080a0c)}
